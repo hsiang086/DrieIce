@@ -1,6 +1,6 @@
 [package]
 name = "drieice"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Ultra-minimal, keyboard-first native macOS web browser"
 
@@ -36,6 +36,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSObject",
     "NSPathUtilities",
     "NSProcessInfo",
+    "NSProgress",
     "NSRange",
     "NSRunLoop",
     "NSSet",
@@ -83,12 +84,14 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSLayoutGuide",
     "NSMenu",
     "NSMenuItem",
+    "NSOpenPanel",
     "NSPanel",
     "NSParagraphStyle",
     "NSPasteboard",
     "NSProgressIndicator",
     "NSResponder",
     "NSRunningApplication",
+    "NSSavePanel",
     "NSScreen",
     "NSScrollView",
     "NSStackView",
@@ -124,6 +127,8 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = [
     "WKContentRuleList",
     "WKContentRuleListStore",
     "WKContentWorld",
+    "WKDownload",
+    "WKDownloadDelegate",
     "WKError",
     "WKFindConfiguration",
     "WKFindResult",
@@ -133,6 +138,7 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = [
     "WKNavigationAction",
     "WKNavigationDelegate",
     "WKNavigationResponse",
+    "WKOpenPanelParameters",
     "WKPreferences",
     "WKProcessPool",
     "WKScriptMessage",

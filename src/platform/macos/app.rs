@@ -1,6 +1,6 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -9,19 +9,108 @@ use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEventModifierFlags,
     NSImage, NSMenu, NSMenuItem,
 };
-use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{NSArray, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSString, NSURL};
 
-use crate::core::config::BrowserConfig;
+use crate::core::blocker::compile_rules_json;
+use crate::core::config::{blocklist_path, BrowserConfig, ThemePreference};
+use crate::core::history::HistoryStore;
 use crate::core::keymap::Command;
-use crate::platform::macos::window::BrowserWindowController;
+use crate::platform::macos::blocker_bridge::load_or_compile_rules;
+use crate::platform::macos::downloads::DownloadManager;
+use crate::platform::macos::window::{BrowserWindowController, SharedServices};
 
 /// AppKit right/left arrow function key characters for menu key equivalents.
 const NS_LEFT_ARROW_FUNCTION_KEY: &str = "\u{F702}";
 const NS_RIGHT_ARROW_FUNCTION_KEY: &str = "\u{F703}";
 
+const WINDOW_CASCADE_DX: f64 = 24.0;
+const WINDOW_CASCADE_DY: f64 = -24.0;
+
+struct AppState {
+    mtm: MainThreadMarker,
+    initial_config: RefCell<Option<BrowserConfig>>,
+    services: RefCell<Option<Rc<SharedServices>>>,
+    windows: RefCell<Vec<Rc<BrowserWindowController>>>,
+    pending_external_urls: RefCell<Vec<String>>,
+    has_launched: Cell<bool>,
+}
+
+impl AppState {
+    fn active_controller(&self) -> Option<Rc<BrowserWindowController>> {
+        let windows = self.windows.borrow();
+        if windows.is_empty() {
+            return None;
+        }
+        let app = NSApplication::sharedApplication(self.mtm);
+        if let Some(key_win) = app.keyWindow() {
+            let key_addr = (&*key_win as *const objc2_app_kit::NSWindow) as usize;
+            if let Some(found) = windows.iter().find(|w| w.window_key() == key_addr) {
+                return Some(found.clone());
+            }
+        }
+        windows.last().cloned()
+    }
+
+    fn spawn_window(self: &Rc<Self>, restore_session: bool) -> Option<Rc<BrowserWindowController>> {
+        let services = self.services.borrow().clone()?;
+        let cascade_origin = self.active_controller().map(|ctrl| {
+            let frame = ctrl.window_frame();
+            NSPoint::new(
+                frame.origin.x + WINDOW_CASCADE_DX,
+                (frame.origin.y + WINDOW_CASCADE_DY).max(40.0),
+            )
+        });
+        let controller =
+            BrowserWindowController::new(self.mtm, services, restore_session, cascade_origin);
+        controller.show();
+        self.windows.borrow_mut().push(controller.clone());
+        Some(controller)
+    }
+
+    fn remove_window(&self, window_key: usize) {
+        self.windows
+            .borrow_mut()
+            .retain(|w| w.window_key() != window_key);
+    }
+
+    fn broadcast_theme(&self, theme: ThemePreference) {
+        let windows = self.windows.borrow().clone();
+        for ctrl in windows {
+            ctrl.on_external_theme_changed(theme);
+        }
+    }
+
+    fn broadcast_state(&self) {
+        let windows = self.windows.borrow().clone();
+        for ctrl in windows {
+            ctrl.on_shared_state_changed();
+        }
+    }
+
+    fn open_external_urls(self: &Rc<Self>, urls: Vec<String>) {
+        if urls.is_empty() {
+            return;
+        }
+        if !self.has_launched.get() {
+            self.pending_external_urls.borrow_mut().extend(urls);
+            return;
+        }
+
+        let target = self
+            .active_controller()
+            .or_else(|| self.spawn_window(false));
+        if let Some(ctrl) = target {
+            for url in urls {
+                ctrl.open_external_url(&url);
+            }
+            ctrl.show();
+            NSApplication::sharedApplication(self.mtm).activate();
+        }
+    }
+}
+
 pub struct AppDelegateIvars {
-    config: RefCell<Option<BrowserConfig>>,
-    controller: RefCell<Option<Rc<BrowserWindowController>>>,
+    state: Rc<AppState>,
 }
 
 define_class!(
@@ -36,19 +125,110 @@ define_class!(
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn application_did_finish_launching(&self, _notification: &NSNotification) {
             let mtm = MainThreadMarker::from(self);
-            let config = self
-                .ivars()
-                .config
+            let app_state = &self.ivars().state;
+
+            let config = app_state
+                .initial_config
                 .borrow_mut()
                 .take()
                 .unwrap_or_default();
+            let restore_session = config.restore_session;
+            let history = HistoryStore::load();
 
-            let controller = BrowserWindowController::new(mtm, config);
-            controller.show();
-            *self.ivars().controller.borrow_mut() = Some(controller);
+            let mut downloads = DownloadManager::new(mtm);
+            let dl_weak = Rc::downgrade(app_state);
+            downloads.set_on_change(move || {
+                if let Some(st) = dl_weak.upgrade() {
+                    st.broadcast_state();
+                }
+            });
+
+            let custom_path = blocklist_path();
+            let path_opt = custom_path.exists().then_some(custom_path.as_path());
+            let bundle = compile_rules_json(path_opt);
+            let rule_count = bundle.rule_count;
+            let cache_id = bundle.identifier.clone();
+
+            let close_weak: Weak<AppState> = Rc::downgrade(app_state);
+            let new_win_weak: Weak<AppState> = Rc::downgrade(app_state);
+            let theme_weak: Weak<AppState> = Rc::downgrade(app_state);
+            let state_weak: Weak<AppState> = Rc::downgrade(app_state);
+
+            let services = Rc::new(SharedServices {
+                config: RefCell::new(config),
+                history: RefCell::new(history),
+                downloads: RefCell::new(downloads),
+                rule_list: RefCell::new(None),
+                blocker_rule_count: Cell::new(rule_count),
+                blocker_cache_id: RefCell::new(cache_id),
+                on_window_closed: Rc::new(move |win_key| {
+                    if let Some(st) = close_weak.upgrade() {
+                        st.remove_window(win_key);
+                    }
+                }),
+                on_request_new_window: Rc::new(move || {
+                    if let Some(st) = new_win_weak.upgrade() {
+                        let _ = st.spawn_window(false);
+                    }
+                }),
+                on_broadcast_theme: Rc::new(move |theme| {
+                    if let Some(st) = theme_weak.upgrade() {
+                        st.broadcast_theme(theme);
+                    }
+                }),
+                on_broadcast_state: Rc::new(move || {
+                    if let Some(st) = state_weak.upgrade() {
+                        st.broadcast_state();
+                    }
+                }),
+            });
+            *app_state.services.borrow_mut() = Some(services.clone());
+
+            // Compile/load shared WebKit content rules once and broadcast to all open windows.
+            let rules_weak = Rc::downgrade(app_state);
+            load_or_compile_rules(mtm, bundle, move |result| {
+                let Some(st) = rules_weak.upgrade() else {
+                    return;
+                };
+                if let Ok(rule_list) = result {
+                    if let Some(svc) = st.services.borrow().as_ref() {
+                        *svc.rule_list.borrow_mut() = Some(rule_list.clone());
+                    }
+                    let windows = st.windows.borrow().clone();
+                    for ctrl in windows {
+                        ctrl.on_content_rules_ready(rule_list.clone());
+                    }
+                }
+            });
+
+            // Create initial browser window (restoring pre-suspended session if enabled).
+            let first_window = app_state.spawn_window(restore_session);
+            app_state.has_launched.set(true);
+
+            // Open any URLs delivered via `application:openURLs:` prior to launch completion.
+            let queued = std::mem::take(&mut *app_state.pending_external_urls.borrow_mut());
+            if let Some(ctrl) = first_window {
+                for url in queued {
+                    ctrl.open_external_url(&url);
+                }
+            }
 
             let app = NSApplication::sharedApplication(mtm);
             app.activate();
+        }
+
+        #[unsafe(method(application:openURLs:))]
+        fn application_open_urls(&self, _application: &NSApplication, urls: &NSArray<NSURL>) {
+            let mut safe_urls = Vec::new();
+            for url in urls.iter() {
+                if let Some(abs) = url.absoluteString() {
+                    let s = abs.to_string();
+                    if is_allowed_external_url(&s) {
+                        safe_urls.push(s);
+                    }
+                }
+            }
+            self.ivars().state.open_external_urls(safe_urls);
         }
 
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
@@ -61,13 +241,42 @@ define_class!(
 
         #[unsafe(method(applicationWillTerminate:))]
         fn application_will_terminate(&self, _notification: &NSNotification) {
-            if let Some(controller) = self.ivars().controller.borrow_mut().take() {
-                controller.teardown();
+            let app_state = &self.ivars().state;
+
+            // Save active window's session cleanly before tearing down windows.
+            if let Some(active) = app_state.active_controller() {
+                active.persist_session();
             }
+
+            if let Some(svc) = app_state.services.borrow().as_ref() {
+                let _ = svc.history.borrow().save();
+                svc.downloads.borrow_mut().cancel_all();
+            }
+
+            let windows = std::mem::take(&mut *app_state.windows.borrow_mut());
+            for ctrl in windows {
+                ctrl.teardown();
+            }
+            *app_state.services.borrow_mut() = None;
         }
     }
 
     impl AppDelegate {
+        #[unsafe(method(cmdNewWindow:))]
+        fn cmd_new_window(&self, _sender: Option<&AnyObject>) {
+            let _ = self.ivars().state.spawn_window(false);
+        }
+
+        #[unsafe(method(cmdCloseWindow:))]
+        fn cmd_close_window(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::CloseWindow);
+        }
+
+        #[unsafe(method(cmdOpenHistory:))]
+        fn cmd_open_history(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::OpenHistory);
+        }
+
         #[unsafe(method(cmdFocusOmnibar:))]
         fn cmd_focus_omnibar(&self, _sender: Option<&AnyObject>) {
             self.dispatch(Command::FocusOmnibar);
@@ -252,19 +461,33 @@ define_class!(
 
 impl AppDelegate {
     fn new(mtm: MainThreadMarker, config: BrowserConfig) -> Retained<Self> {
-        let this = mtm.alloc::<Self>().set_ivars(AppDelegateIvars {
-            config: RefCell::new(Some(config)),
-            controller: RefCell::new(None),
+        let state = Rc::new(AppState {
+            mtm,
+            initial_config: RefCell::new(Some(config)),
+            services: RefCell::new(None),
+            windows: RefCell::new(Vec::new()),
+            pending_external_urls: RefCell::new(Vec::new()),
+            has_launched: Cell::new(false),
         });
+        let this = mtm
+            .alloc::<Self>()
+            .set_ivars(AppDelegateIvars { state });
         unsafe { objc2::msg_send![super(this), init] }
     }
 
     fn dispatch(&self, cmd: Command) {
-        let controller = self.ivars().controller.borrow().clone();
-        if let Some(ctrl) = controller {
+        if let Some(ctrl) = self.ivars().state.active_controller() {
             ctrl.handle_command(cmd);
         }
     }
+}
+
+fn is_allowed_external_url(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || lower.starts_with("file://")
+        || lower.starts_with("drieice://")
 }
 
 /// Initializes `NSApplication`, installs the programmatic menu bar, and runs the Cocoa event loop.
@@ -362,6 +585,7 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
 
     // 2. File menu
     let file_menu = new_submenu(mtm, "File");
+    add_action_item(mtm, &file_menu, "New Window", sel!(cmdNewWindow:), "n", cmd, target);
     add_action_item(mtm, &file_menu, "New Tab", sel!(cmdNewTab:), "t", cmd, target);
     add_action_item(
         mtm,
@@ -401,6 +625,15 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
     );
     file_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_action_item(mtm, &file_menu, "Close Tab", sel!(cmdCloseTab:), "w", cmd, target);
+    add_action_item(
+        mtm,
+        &file_menu,
+        "Close Window",
+        sel!(cmdCloseWindow:),
+        "w",
+        cmd_shift,
+        target,
+    );
     add_action_item(
         mtm,
         &file_menu,
@@ -528,6 +761,15 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
         sel!(cmdGoHome:),
         "h",
         cmd_shift,
+        target,
+    );
+    add_action_item(
+        mtm,
+        &history_menu,
+        "History & Downloads",
+        sel!(cmdOpenHistory:),
+        "y",
+        cmd,
         target,
     );
     attach_submenu(mtm, &main_menu, "History", &history_menu);

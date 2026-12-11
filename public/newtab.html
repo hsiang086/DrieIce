@@ -31,6 +31,10 @@
       <div class="telemetry-cell micro">
         <span id="telemetry-rss">RSS: — MB</span>
       </div>
+      <button type="button" class="telemetry-cell telemetry-cell--btn micro" id="telemetry-downloads" title="Open Downloads Ledger (⌘Y)" hidden>
+        <span class="telemetry-dot" id="dl-dot" aria-hidden="true"></span>
+        <span id="telemetry-dl-text">DL: 0</span>
+      </button>
     </div>
 
     <div class="masthead__actions">
@@ -738,6 +742,30 @@
 
         renderBookmarks(state.bookmarks);
         renderTabs(tabs);
+
+        var dlBtn = document.getElementById("telemetry-downloads");
+        var dlText = document.getElementById("telemetry-dl-text");
+        var dlDot = document.getElementById("dl-dot");
+        var downloads = Array.isArray(state.downloads) ? state.downloads : [];
+        if (dlBtn) {
+          if (downloads.length === 0) {
+            dlBtn.hidden = true;
+          } else {
+            var activeDl = 0;
+            downloads.forEach(function (d) {
+              if (d && d.state === "in_progress") activeDl += 1;
+            });
+            dlBtn.hidden = false;
+            if (dlText) {
+              dlText.textContent = activeDl > 0
+                ? "DL: " + activeDl + " ACTIVE"
+                : "DL: " + downloads.length;
+            }
+            if (dlDot) {
+              dlDot.classList.toggle("telemetry-dot--muted", activeDl === 0);
+            }
+          }
+        }
       }
 
       function refreshState() {
@@ -872,6 +900,15 @@
       if (btnInstallUpdate) {
         btnInstallUpdate.addEventListener("click", function () {
           postNative({ action: "install_update" });
+        });
+      }
+
+      var telemetryDlBtn = document.getElementById("telemetry-downloads");
+      if (telemetryDlBtn) {
+        telemetryDlBtn.addEventListener("click", function () {
+          if (!postNative({ action: "navigate", input: "drieice://system#downloads" })) {
+            window.location.href = "drieice://system#downloads";
+          }
         });
       }
 

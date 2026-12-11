@@ -258,6 +258,12 @@ pub struct BrowserConfig {
     /// GitHub `owner/repo` slug queried by the built-in self-updater.
     #[serde(default = "default_update_repo")]
     pub update_repo: String,
+    /// Whether to restore non-ephemeral tabs (pre-suspended) on startup.
+    #[serde(default = "default_true")]
+    pub restore_session: bool,
+    /// Whether to record non-ephemeral visits into local `~/.config/drieice/history.json`.
+    #[serde(default = "default_true")]
+    pub record_history: bool,
 }
 
 impl Default for BrowserConfig {
@@ -275,6 +281,8 @@ impl Default for BrowserConfig {
             search_engines: default_search_engines(),
             auto_check_updates: true,
             update_repo: default_update_repo(),
+            restore_session: true,
+            record_history: true,
         }
     }
 }
@@ -488,6 +496,8 @@ mod tests {
         assert_eq!(cfg.search_engines[15].trigger, "x");
         assert!(cfg.auto_check_updates);
         assert_eq!(cfg.update_repo, "hsiang086/DrieIce");
+        assert!(cfg.restore_session);
+        assert!(cfg.record_history);
     }
 
     #[test]
@@ -608,6 +618,8 @@ mod tests {
             }],
             auto_check_updates: false,
             update_repo: "custom-org/custom-repo".to_string(),
+            restore_session: false,
+            record_history: false,
         };
 
         original.save_to(&path).expect("save should succeed");
@@ -654,6 +666,8 @@ mod tests {
         assert_eq!(loaded.search_engines, default_search_engines());
         assert!(loaded.auto_check_updates);
         assert_eq!(loaded.update_repo, "hsiang086/DrieIce");
+        assert!(loaded.restore_session);
+        assert!(loaded.record_history);
 
         let _ = fs::remove_dir_all(&dir);
     }

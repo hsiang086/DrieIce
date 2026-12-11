@@ -2,17 +2,20 @@
 
 **An ultra-minimal, keyboard-first native macOS web browser in Rust — styled as a Cyber-Classical Editorial print shop.**
 
-Built directly on Apple's AppKit and WebKit (`WKWebView`) via `objc2`, DrieIce ships as a sub-1 MB stripped native macOS binary with lossless tab suspension, compiled WebKit content blocking, `@engine` search bangs, ephemeral private tabs, offline `drieice://` folios, and a zero-bloat SHA-256 verified self-updater.
+Built directly on Apple's AppKit and WebKit (`WKWebView`) via `objc2`, DrieIce ships as a ~1 MB stripped native macOS binary with multi-window support, default-browser URL handoff, pre-suspended crash-safe session restore, lossless tab suspension, local frecency history & autocomplete, native downloads & file uploads, compiled WebKit content blocking, `@engine` search bangs, ephemeral private tabs, offline `drieice://` folios, and a zero-bloat SHA-256 verified self-updater.
 
 ---
 
 ## Highlights
 
-- **Sub-1 MB Native Rust Binary**: No Electron, no Chromium runtime, no background daemon. Uses macOS native `AppKit` + `WebKit` directly.
+- **~1 MB Native Rust Binary**: No Electron, no Chromium runtime, no SQLite, no background daemon. Uses macOS native `AppKit` + `WebKit` directly.
 - **Cyber-Classical Editorial Aesthetic**: Strict `0px` Swiss hairline grid, zero drop shadows or glassmorphism, dual **Archival Parchment** (`#F7F5F0` / `#0022FF` electric cobalt) and **Obsidian** (`#08080A` / `#3847FF`) themes (`⇧⌘D`), full-coverage local OFL typography (`Instrument Serif`, `JetBrains Mono`, `Inter`), and 4 CC0 museum engravings from The Metropolitan Museum of Art served 100% offline over `drieice://`.
-- **Lossless Tab Suspension**: Automatically suspends idle or LRU background tabs (`max_warm_tabs = 3`, `idle_suspend_secs = 120`, pinned tabs exempt) by snapshotting WebKit `interactionState`, tearing down `WKWebView`, and restoring seamlessly on return.
+- **Multi-Window & Default-Browser Ready**: Open cascaded windows (`⌘N`), close windows (`⇧⌘W`), and handle external macOS URL clicks (`application:openURLs:`) directly in DrieIce.
+- **Pre-Suspended Session Restore & Lossless Tab Suspension**: Restores non-ephemeral tabs on launch with only the active tab instantiated live (keeping startup instant), and automatically suspends idle or LRU background tabs (`max_warm_tabs = 3`, `idle_suspend_secs = 120`, pinned tabs exempt) via WebKit `interactionState` snapshot & restore.
+- **Local History & Frecency Autocomplete**: Zero-SQLite local history (`~/.config/drieice/history.json`, strictly skipping ephemeral/private tabs) powering instant `0px` Omnibar autocomplete, `⌘K` Quick Switcher search, and the `drieice://system#history` ledger.
+- **Native Downloads & File Uploads**: Full `WKDownloadDelegate` support saving safely to `~/Downloads` with filename sanitization, collision-free numbering, `NSProgress` tracking, Finder reveal (`drieice://system#downloads`), and native `NSOpenPanel` file upload dialogs.
 - **Native WebKit Content Blocker**: Compiles 52 third-party ad, analytics, session-replay, and tracking-pixel rules (plus custom `~/.config/drieice/blocklist.txt` supporting domains, hosts files, and uBlock syntax) into cached `WKContentRuleList` bytecode.
-- **`@engine` Search Bangs**: 16 built-in search bangs (`@g`, `@ddg`, `@kagi`, `@pplx`, `@gh`, `@w`, `@yt`, `@rs`, `@docs`, `@mdn`, `@arxiv`, `@hn`, `@scholar`, `@maps`, `@r`, `@x`) usable from the Omnibar, `Cmd+K` Quick Switcher, and `drieice://newtab`.
+- **`@engine` Search Bangs**: 16 built-in search bangs (`@g`, `@ddg`, `@kagi`, `@pplx`, `@gh`, `@w`, `@yt`, `@rs`, `@docs`, `@mdn`, `@arxiv`, `@hn`, `@scholar`, `@maps`, `@r`, `@x`) usable from the Omnibar, `⌘K` Quick Switcher, and `drieice://newtab`.
 - **Zero-Bloat Self-Updater**: Checks [GitHub Releases](https://github.com/hsiang086/DrieIce/releases), enforces HTTPS on official GitHub hosts, verifies mandatory SHA-256 digests against `SHA256SUMS.txt` before extracting, and atomically swaps and relaunches `DrieIce.app` with automatic rollback on failure.
 
 ---
@@ -21,9 +24,10 @@ Built directly on Apple's AppKit and WebKit (`WKWebView`) via `objc2`, DrieIce s
 
 | Shortcut | Action |
 |---|---|
-| `⌘L` | Focus Address Bar (Omnibar) |
-| `⌘K` | Quick Tab & Command Switcher |
+| `⌘L` | Focus Address Bar (Omnibar + Autocomplete) |
+| `⌘K` | Quick Tab, History, Bookmark & Command Switcher |
 | `⌘T` / `⇧⌘N` | New Tab / New Private (Ephemeral) Tab |
+| `⌘N` / `⇧⌘W` | New Window / Close Window |
 | `⌘W` / `⇧⌘T` | Close Tab / Reopen Closed Tab |
 | `⌘1`–`⌘9` | Switch to Tab 1–8 / Last Tab |
 | `⌃⇥` / `⇧⌃⇥` or `⌥⌘→` / `⌥⌘←` | Next / Previous Tab |
@@ -34,7 +38,7 @@ Built directly on Apple's AppKit and WebKit (`WKWebView`) via `objc2`, DrieIce s
 | `⇧⌘C` | Copy Current URL |
 | `⇧⌘P` | Pin / Unpin Active Tab |
 | `⇧⌘H` | Open Home Folio (`drieice://newtab`) |
-| `⇧⌘Y` | Open System Ledger (`drieice://system`) |
+| `⌘Y` / `⇧⌘Y` | History & Downloads / System Ledger (`drieice://system`) |
 | `⇧⌘S` | Toggle Content-Blocker Shield (per tab) |
 | `⌥⌘S` | Suspend All Inactive Tabs Immediately |
 | `⇧⌘B` | Toggle Zen Mode (hide chrome) |
@@ -66,7 +70,7 @@ Prefix any query in the Omnibar (`⌘L`), Quick Switcher (`⌘K`), or New Tab co
 - `@reddit` / `@r` — Reddit
 - `@x` / `@twitter` — X
 
-Customize engines, bookmarks, suspension limits, theme, and auto-update settings in `~/.config/drieice/config.json`, and add custom third-party domains to `~/.config/drieice/blocklist.txt`.
+Customize engines, bookmarks, suspension limits, theme, session restore, local history, and auto-update settings in `~/.config/drieice/config.json`, and add custom third-party domains to `~/.config/drieice/blocklist.txt`.
 
 ---
 

@@ -22,7 +22,7 @@
         <span>WEBKIT</span>
       </div>
       <div class="telemetry-cell micro">
-        <span id="sys-telemetry-version">V0.1.0</span>
+        <span id="sys-telemetry-version">V0.2.0</span>
       </div>
       <div class="telemetry-cell micro">
         <span class="telemetry-dot" id="sys-shield-dot" aria-hidden="true"></span>
@@ -262,7 +262,7 @@
       </div>
     </section>
 
-    <!-- [03] COMPLETE KEYBOARD SHORTCUT CONCORDANCE (BALANCED 12 / 12) -->
+    <!-- [03] COMPLETE KEYBOARD SHORTCUT CONCORDANCE (BALANCED 14 / 14) -->
     <section class="dossier-section" aria-label="Keyboard shortcut reference">
       <div class="dossier-section__bar">
         <div style="display:flex; align-items:baseline; gap:12px;">
@@ -273,7 +273,7 @@
       </div>
 
       <div class="concordance-grid">
-        <!-- LEFT COLUMN: 12 ROWS -->
+        <!-- LEFT COLUMN: 14 ROWS -->
         <div class="concordance-col">
           <div class="shortcut-row">
             <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>L</kbd></div>
@@ -284,6 +284,16 @@
             <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>K</kbd></div>
             <span>Command &amp; Tab Switcher</span>
             <span class="micro micro-muted">PALETTE</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>N</kbd></div>
+            <span>New Window</span>
+            <span class="micro micro-muted">WINDOWS</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⇧⌘</span>W</kbd></div>
+            <span>Close Window</span>
+            <span class="micro micro-muted">WINDOWS</span>
           </div>
           <div class="shortcut-row">
             <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>T</kbd></div>
@@ -345,7 +355,7 @@
           </div>
         </div>
 
-        <!-- RIGHT COLUMN: 12 ROWS -->
+        <!-- RIGHT COLUMN: 14 ROWS -->
         <div class="concordance-col">
           <div class="shortcut-row">
             <div class="kbd-group">
@@ -364,6 +374,11 @@
             </div>
             <span>Reload / Hard Reload from Origin</span>
             <span class="micro micro-muted">NAVIGATION</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>Y</kbd></div>
+            <span>History &amp; Downloads Ledger</span>
+            <span class="micro micro-muted">HISTORY</span>
           </div>
           <div class="shortcut-row">
             <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⇧⌘</span>C</kbd></div>
@@ -393,6 +408,11 @@
           <div class="shortcut-row">
             <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⇧⌘</span>B</kbd></div>
             <span>Toggle Zen Mode (Hide Chrome)</span>
+            <span class="micro micro-muted">VIEW</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌃⌘</span>F</kbd></div>
+            <span>Toggle Full Screen</span>
             <span class="micro micro-muted">VIEW</span>
           </div>
           <div class="shortcut-row">
@@ -455,6 +475,82 @@
         EMPTY QUERY OPENS ENGINE HOME · CUSTOMIZE IN <code>~/.config/drieice/config.json</code> (<code>search_engines</code>)
       </div>
     </section>
+
+    <!-- [05] DOWNLOADS LEDGER -->
+    <section class="dossier-section" id="downloads" aria-label="Downloads ledger">
+      <div class="dossier-section__bar">
+        <div style="display:flex; align-items:baseline; gap:12px;">
+          <span class="micro folio-col__index">[05]</span>
+          <h2 class="section-heading">Downloads Ledger</h2>
+        </div>
+        <div class="dossier-section__actions">
+          <span class="micro micro-muted" id="downloads-count">0 DOWNLOADS</span>
+          <button type="button" class="bar-btn micro" id="btn-clear-downloads" disabled>
+            [ CLEAR FINISHED ]
+          </button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="swiss-table">
+          <thead>
+            <tr>
+              <th class="micro">FILENAME &amp; SOURCE</th>
+              <th class="micro">SIZE</th>
+              <th class="micro">STATUS</th>
+              <th class="micro">ACTION</th>
+            </tr>
+          </thead>
+          <tbody id="sys-downloads-tbody">
+            <tr>
+              <td colspan="4" class="micro micro-muted">NO DOWNLOADS IN SESSION</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="dossier-note micro">
+        SAVED TO <code>~/Downloads</code> WITH COLLISION-SAFE FILENAMES · EXISTING USER FILES ARE NEVER OVERWRITTEN
+      </div>
+    </section>
+
+    <!-- [06] LOCAL HISTORY LEDGER -->
+    <section class="dossier-section" id="history" aria-label="Local history ledger">
+      <div class="dossier-section__bar">
+        <div style="display:flex; align-items:baseline; gap:12px;">
+          <span class="micro folio-col__index">[06]</span>
+          <h2 class="section-heading">Local History Ledger</h2>
+        </div>
+        <div class="dossier-section__actions">
+          <span class="micro micro-muted" id="history-count">0 VISITS RECORDED</span>
+          <button type="button" class="bar-btn micro" id="btn-clear-history" disabled>
+            [ CLEAR ALL HISTORY ]
+          </button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="swiss-table">
+          <thead>
+            <tr>
+              <th class="micro">TITLE &amp; URL</th>
+              <th class="micro">VISITS</th>
+              <th class="micro">LAST VISITED</th>
+              <th class="micro">OPERATIONS</th>
+            </tr>
+          </thead>
+          <tbody id="sys-history-tbody">
+            <tr>
+              <td colspan="4" class="micro micro-muted">NO LOCAL HISTORY RECORDED</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="dossier-note micro">
+        STORED STRICTLY LOCALLY IN <code>~/.config/drieice/history.json</code> · EPHEMERAL TABS NEVER RECORDED
+      </div>
+    </section>
   </main>
 
   <footer class="colophon-footer micro">
@@ -509,6 +605,222 @@
         if (typeof secs !== "number" || !isFinite(secs) || secs <= 0) return "—";
         if (secs >= 60) return Math.round(secs / 60) + " MIN";
         return secs + " SEC";
+      }
+
+      function formatBytes(bytes) {
+        if (typeof bytes !== "number" || !isFinite(bytes) || bytes < 0) return "0 B";
+        if (bytes < 1024) return Math.round(bytes) + " B";
+        var kb = bytes / 1024;
+        if (kb < 1024) return kb.toFixed(1) + " KB";
+        var mb = kb / 1024;
+        if (mb < 1024) return mb.toFixed(1) + " MB";
+        return (mb / 1024).toFixed(2) + " GB";
+      }
+
+      function formatRelativeTime(epochSecs) {
+        if (typeof epochSecs !== "number" || !isFinite(epochSecs) || epochSecs <= 0) return "—";
+        var nowSecs = Math.floor(Date.now() / 1000);
+        var diff = Math.max(0, nowSecs - epochSecs);
+        if (diff < 60) return "JUST NOW";
+        if (diff < 3600) return Math.floor(diff / 60) + "M AGO";
+        if (diff < 86400) return Math.floor(diff / 3600) + "H AGO";
+        if (diff < 604800) return Math.floor(diff / 86400) + "D AGO";
+        var d = new Date(epochSecs * 1000);
+        var yyyy = d.getFullYear();
+        var mm = String(d.getMonth() + 1).padStart(2, "0");
+        var dd = String(d.getDate()).padStart(2, "0");
+        return yyyy + "-" + mm + "-" + dd;
+      }
+
+      function renderDownloads(downloads) {
+        var tbody = document.getElementById("sys-downloads-tbody");
+        var countEl = document.getElementById("downloads-count");
+        var clearBtn = document.getElementById("btn-clear-downloads");
+        if (!tbody) return;
+        tbody.textContent = "";
+
+        var list = Array.isArray(downloads) ? downloads : [];
+        var activeCount = 0;
+        var finishedCount = 0;
+        list.forEach(function (d) {
+          if (d && d.state === "in_progress") activeCount += 1;
+          else if (d) finishedCount += 1;
+        });
+
+        if (countEl) {
+          if (list.length === 0) {
+            countEl.textContent = "0 DOWNLOADS";
+          } else if (activeCount > 0) {
+            countEl.textContent = activeCount + " ACTIVE · " + finishedCount + " FINISHED";
+          } else {
+            countEl.textContent = list.length + (list.length === 1 ? " DOWNLOAD" : " DOWNLOADS");
+          }
+        }
+        if (clearBtn) {
+          clearBtn.disabled = finishedCount === 0;
+        }
+
+        if (list.length === 0) {
+          var trEmpty = document.createElement("tr");
+          var tdEmpty = document.createElement("td");
+          tdEmpty.colSpan = 4;
+          tdEmpty.className = "micro micro-muted";
+          tdEmpty.textContent = "NO DOWNLOADS IN SESSION";
+          trEmpty.appendChild(tdEmpty);
+          tbody.appendChild(trEmpty);
+          return;
+        }
+
+        list.forEach(function (dl) {
+          var tr = document.createElement("tr");
+
+          var tdFile = document.createElement("td");
+          var nameSpan = document.createElement("span");
+          nameSpan.className = "table-title";
+          nameSpan.textContent = dl.filename || "download";
+          tdFile.appendChild(nameSpan);
+
+          if (dl.url) {
+            var urlSpan = document.createElement("span");
+            urlSpan.className = "table-url";
+            urlSpan.textContent = dl.url;
+            tdFile.appendChild(urlSpan);
+          }
+          if (dl.state === "failed" && dl.error) {
+            var errSpan = document.createElement("span");
+            errSpan.className = "dl-error";
+            errSpan.textContent = "ERR: " + dl.error;
+            tdFile.appendChild(errSpan);
+          }
+          tr.appendChild(tdFile);
+
+          var tdSize = document.createElement("td");
+          tdSize.className = "micro";
+          var hasTotal = typeof dl.total_bytes === "number" && isFinite(dl.total_bytes) && dl.total_bytes > 0;
+          if (dl.state === "in_progress" && hasTotal) {
+            tdSize.textContent = formatBytes(dl.received_bytes || 0) + " / " + formatBytes(dl.total_bytes);
+          } else {
+            tdSize.textContent = formatBytes(dl.received_bytes || (hasTotal ? dl.total_bytes : 0));
+          }
+          tr.appendChild(tdSize);
+
+          var tdStatus = document.createElement("td");
+          var chip = document.createElement("span");
+          if (dl.state === "in_progress") {
+            chip.className = "micro tag-chip tag-chip--cobalt";
+            chip.textContent = "DOWNLOADING";
+          } else if (dl.state === "failed") {
+            chip.className = "micro tag-chip tag-chip--inverted";
+            chip.textContent = "FAILED";
+          } else {
+            chip.className = "micro tag-chip";
+            chip.textContent = "COMPLETED";
+          }
+          tdStatus.appendChild(chip);
+          tr.appendChild(tdStatus);
+
+          var tdAction = document.createElement("td");
+          var revealBtn = document.createElement("button");
+          revealBtn.type = "button";
+          revealBtn.className = "bar-btn micro";
+          revealBtn.textContent = "[ REVEAL IN FINDER ]";
+          revealBtn.disabled = !dl.dest_path || dl.state === "failed";
+          revealBtn.addEventListener("click", function () {
+            if (dl.dest_path) {
+              postNative({ action: "reveal_download", path: dl.dest_path });
+            }
+          });
+          tdAction.appendChild(revealBtn);
+          tr.appendChild(tdAction);
+
+          tbody.appendChild(tr);
+        });
+      }
+
+      function renderHistory(history) {
+        var tbody = document.getElementById("sys-history-tbody");
+        var countEl = document.getElementById("history-count");
+        var clearBtn = document.getElementById("btn-clear-history");
+        if (!tbody) return;
+        tbody.textContent = "";
+
+        var list = Array.isArray(history) ? history : [];
+        if (countEl) {
+          countEl.textContent = list.length + (list.length === 1 ? " VISIT RECORDED" : " VISITS RECORDED");
+        }
+        if (clearBtn) {
+          clearBtn.disabled = list.length === 0;
+        }
+
+        if (list.length === 0) {
+          var trEmpty = document.createElement("tr");
+          var tdEmpty = document.createElement("td");
+          tdEmpty.colSpan = 4;
+          tdEmpty.className = "micro micro-muted";
+          tdEmpty.textContent = "NO LOCAL HISTORY RECORDED";
+          trEmpty.appendChild(tdEmpty);
+          tbody.appendChild(trEmpty);
+          return;
+        }
+
+        list.forEach(function (entry) {
+          var tr = document.createElement("tr");
+
+          var tdInfo = document.createElement("td");
+          var titleSpan = document.createElement("span");
+          titleSpan.className = "table-title";
+          titleSpan.textContent = entry.title || entry.url || "Untitled";
+          var urlSpan = document.createElement("span");
+          urlSpan.className = "table-url";
+          urlSpan.textContent = entry.url || "";
+          tdInfo.appendChild(titleSpan);
+          tdInfo.appendChild(urlSpan);
+          tr.appendChild(tdInfo);
+
+          var tdVisits = document.createElement("td");
+          var vChip = document.createElement("span");
+          vChip.className = "micro tag-chip";
+          vChip.textContent = "×" + (typeof entry.visit_count === "number" ? entry.visit_count : 1);
+          tdVisits.appendChild(vChip);
+          tr.appendChild(tdVisits);
+
+          var tdTime = document.createElement("td");
+          tdTime.className = "micro micro-muted";
+          tdTime.textContent = formatRelativeTime(entry.last_visited_epoch_secs);
+          tr.appendChild(tdTime);
+
+          var tdOps = document.createElement("td");
+          var ops = document.createElement("div");
+          ops.className = "table-actions";
+
+          var openBtn = document.createElement("button");
+          openBtn.type = "button";
+          openBtn.className = "cell-btn micro";
+          openBtn.textContent = "OPEN ↗";
+          openBtn.addEventListener("click", function () {
+            if (entry.url) {
+              postNative({ action: "navigate", input: entry.url });
+            }
+          });
+
+          var delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "cell-btn cell-btn--danger micro";
+          delBtn.textContent = "×";
+          delBtn.title = "Remove from local history";
+          delBtn.addEventListener("click", function () {
+            if (entry.url) {
+              postNative({ action: "remove_history", url: entry.url });
+            }
+          });
+
+          ops.appendChild(openBtn);
+          ops.appendChild(delBtn);
+          tdOps.appendChild(ops);
+          tr.appendChild(tdOps);
+
+          tbody.appendChild(tr);
+        });
       }
 
       function renderSearchBangs(engines) {
@@ -734,7 +1046,7 @@
         var installBtn = document.getElementById("sys-install-update");
         var notesBtn = document.getElementById("sys-release-notes-btn");
 
-        var verUpper = (versionTag || "v0.1.0").toUpperCase();
+        var verUpper = (versionTag || "v0.2.0").toUpperCase();
         var status = update && typeof update.status === "string" ? update.status : "idle";
         var latestTag = formatVersionTag(update && update.latest_version);
         var msg = update && typeof update.message === "string" ? update.message.trim() : "";
@@ -893,6 +1205,8 @@
 
         renderTabTable(tabs);
         renderSearchBangs(state.search_engines);
+        renderDownloads(state.downloads);
+        renderHistory(state.history);
       }
 
       function refreshState() {
@@ -984,6 +1298,14 @@
 
       document.getElementById("sys-toggle-zen")?.addEventListener("click", function () {
         postNative({ action: "toggle_zen" });
+      });
+
+      document.getElementById("btn-clear-downloads")?.addEventListener("click", function () {
+        postNative({ action: "clear_downloads" });
+      });
+
+      document.getElementById("btn-clear-history")?.addEventListener("click", function () {
+        postNative({ action: "clear_history" });
       });
 
       // Render fallback bang table immediately, then hydrate live state.

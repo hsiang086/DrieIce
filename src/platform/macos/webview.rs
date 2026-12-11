@@ -8,21 +8,23 @@ use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSEventModifierFlags, NSTextField,
-    NSWorkspace,
+    NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSEventModifierFlags, NSModalResponseOK,
+    NSOpenPanel, NSTextField, NSWorkspace,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
-    NSDictionary, NSError, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSNumber, NSObject,
-    NSObjectNSKeyValueCoding, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSRunLoop,
-    NSRunLoopCommonModes, NSString, NSTimer, NSURLRequest, NSURL,
+    NSArray, NSDictionary, NSError, NSHTTPURLResponse, NSKeyValueChangeKey,
+    NSKeyValueObservingOptions, NSNumber, NSObject, NSObjectNSKeyValueCoding,
+    NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes,
+    NSString, NSTimer, NSURLRequest, NSURLResponse, NSURL,
 };
 use objc2_web_kit::{
-    WKContentRuleList, WKFindConfiguration, WKFindResult, WKFrameInfo, WKFullscreenState,
-    WKInactiveSchedulingPolicy, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
-    WKNavigationDelegate, WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKUIDelegate,
-    WKURLSchemeHandler, WKUserContentController, WKWebView, WKWebViewConfiguration,
-    WKWebsiteDataStore, WKWindowFeatures,
+    WKContentRuleList, WKDownload, WKFindConfiguration, WKFindResult, WKFrameInfo,
+    WKFullscreenState, WKInactiveSchedulingPolicy, WKNavigation, WKNavigationAction,
+    WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
+    WKNavigationResponsePolicy, WKNavigationType, WKOpenPanelParameters, WKScriptMessage,
+    WKScriptMessageHandler, WKUIDelegate, WKURLSchemeHandler, WKUserContentController, WKWebView,
+    WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 
 use crate::core::tabs::TabId;
@@ -92,6 +94,13 @@ pub enum WebViewEvent {
     /// Emitted when WebKit's HTML5 Element Fullscreen state transitions between
     /// active fullscreen (`true`) and `WKFullscreenState::NotInFullscreen` (`false`).
     FullscreenChanged(bool),
+    /// Emitted when WebKit initiates a file download (`WKDownload`) via navigation action or response.
+    DownloadStarted(Retained<WKDownload>),
+    /// Emitted when a non-error main-frame navigation completes so local history can be recorded.
+    NavigationCommitted {
+        url: String,
+        title: String,
+    },
 }
 
 struct OneShotTimerTargetIvars {
@@ -329,6 +338,12 @@ define_class!(
                 }
             }
 
+            // SAFETY: `<a download>` attribute triggers a native `WKDownload`.
+            if unsafe { navigation_action.shouldPerformDownload() } {
+                decision_handler.call((WKNavigationActionPolicy::Download,));
+                return;
+            }
+
             // SAFETY: Inspecting link activation, modifiers, button number, and target frame on main thread.
             let (nav_type, modifiers, button_number, has_target_frame) = unsafe {
                 (
@@ -367,6 +382,69 @@ define_class!(
             }
 
             decision_handler.call((WKNavigationActionPolicy::Allow,));
+        }
+
+        #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
+        fn decide_policy_for_navigation_response(
+            &self,
+            _web_view: &WKWebView,
+            navigation_response: &WKNavigationResponse,
+            decision_handler: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>,
+        ) {
+            if !self.ivars().active.get() {
+                decision_handler.call((WKNavigationResponsePolicy::Cancel,));
+                return;
+            }
+
+            // SAFETY: Reading `WKNavigationResponse` properties on the main thread.
+            let (can_show, response) = unsafe {
+                (
+                    navigation_response.canShowMIMEType(),
+                    navigation_response.response(),
+                )
+            };
+
+            if !can_show || response_has_attachment_disposition(&response) {
+                decision_handler.call((WKNavigationResponsePolicy::Download,));
+            } else {
+                decision_handler.call((WKNavigationResponsePolicy::Allow,));
+            }
+        }
+
+        #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
+        fn navigation_action_did_become_download(
+            &self,
+            _web_view: &WKWebView,
+            _navigation_action: &WKNavigationAction,
+            download: &WKDownload,
+        ) {
+            if !self.ivars().active.get() {
+                return;
+            }
+            // SAFETY: WebKit passes a valid `WKDownload` on the main thread; retaining yields +1 owned ref.
+            if let Some(retained) =
+                unsafe { Retained::retain(download as *const WKDownload as *mut WKDownload) }
+            {
+                self.emit(WebViewEvent::DownloadStarted(retained));
+            }
+        }
+
+        #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
+        fn navigation_response_did_become_download(
+            &self,
+            _web_view: &WKWebView,
+            _navigation_response: &WKNavigationResponse,
+            download: &WKDownload,
+        ) {
+            if !self.ivars().active.get() {
+                return;
+            }
+            // SAFETY: WebKit passes a valid `WKDownload` on the main thread; retaining yields +1 owned ref.
+            if let Some(retained) =
+                unsafe { Retained::retain(download as *const WKDownload as *mut WKDownload) }
+            {
+                self.emit(WebViewEvent::DownloadStarted(retained));
+            }
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
@@ -451,6 +529,29 @@ define_class!(
             if !committed_url.starts_with("drieice://error") {
                 *self.ivars().last_failed_url.borrow_mut() = None;
             }
+        }
+
+        #[unsafe(method(webView:didFinishNavigation:))]
+        fn did_finish_navigation(
+            &self,
+            web_view: &WKWebView,
+            _navigation: Option<&WKNavigation>,
+        ) {
+            if !self.ivars().active.get() {
+                return;
+            }
+            // SAFETY: Reading `WKWebView.URL` and `WKWebView.title` on the main thread.
+            let url = unsafe { web_view.URL() }
+                .and_then(|u| u.absoluteString())
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            if url.is_empty() || url.starts_with("drieice://error") {
+                return;
+            }
+            let title = unsafe { web_view.title() }
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            self.emit(WebViewEvent::NavigationCommitted { url, title });
         }
     }
 
@@ -566,6 +667,41 @@ define_class!(
                 completion_handler.call((std::ptr::null_mut(),));
             }
         }
+
+        #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+        fn run_open_panel(
+            &self,
+            web_view: &WKWebView,
+            parameters: &WKOpenPanelParameters,
+            _frame: &WKFrameInfo,
+            completion_handler: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>,
+        ) {
+            if !self.ivars().active.get() {
+                completion_handler.call((std::ptr::null_mut(),));
+                return;
+            }
+
+            let mtm = web_view.mtm();
+            let panel = NSOpenPanel::openPanel(mtm);
+            // SAFETY: Reading `WKOpenPanelParameters` booleans on the main thread.
+            let (allows_dirs, allows_multiple) = unsafe {
+                (
+                    parameters.allowsDirectories(),
+                    parameters.allowsMultipleSelection(),
+                )
+            };
+            panel.setCanChooseFiles(true);
+            panel.setCanChooseDirectories(allows_dirs);
+            panel.setAllowsMultipleSelection(allows_multiple);
+
+            if panel.runModal() == NSModalResponseOK {
+                let urls = panel.URLs();
+                // SAFETY: `urls` stays alive for the entire synchronous `completion_handler` call.
+                completion_handler.call((Retained::as_ptr(&urls) as *mut NSArray<NSURL>,));
+            } else {
+                completion_handler.call((std::ptr::null_mut(),));
+            }
+        }
     }
 );
 
@@ -652,6 +788,33 @@ fn is_navigable_new_tab_url(url: &str) -> bool {
     }
     let lower = trimmed.to_ascii_lowercase();
     !lower.starts_with("javascript:") && lower != "about:blank"
+}
+
+fn response_has_attachment_disposition(response: &NSURLResponse) -> bool {
+    let Some(http) = response.downcast_ref::<NSHTTPURLResponse>() else {
+        return false;
+    };
+    let headers = http.allHeaderFields();
+    let keys = headers.allKeys();
+    let count = keys.count();
+    for idx in 0..count {
+        let key = keys.objectAtIndex(idx);
+        let Some(key_str) = key.downcast_ref::<NSString>() else {
+            continue;
+        };
+        if key_str.to_string().eq_ignore_ascii_case("content-disposition") {
+            if let Some(val) = headers.objectForKey(&key) {
+                if let Some(val_str) = val.downcast_ref::<NSString>() {
+                    let trimmed = val_str.to_string();
+                    let head = trimmed.trim().to_ascii_lowercase();
+                    if head.starts_with("attachment") {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Owns a live `WKWebView`, its per-tab `WKUserContentController`, and its

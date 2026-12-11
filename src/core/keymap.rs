@@ -29,6 +29,9 @@ pub enum Command {
     CopyCurrentUrl,
     TogglePinTab,
     GoHome,
+    NewWindow,
+    CloseWindow,
+    OpenHistory,
     CheckForUpdates,
     InstallUpdate,
     Escape,
@@ -40,6 +43,8 @@ pub const PALETTE_COMMANDS: &[Command] = &[
     Command::ToggleShield,
     Command::ToggleTheme,
     Command::OpenSystemLedger,
+    Command::OpenHistory,
+    Command::NewWindow,
     Command::ToggleBookmark,
     Command::CopyCurrentUrl,
     Command::TogglePinTab,
@@ -84,6 +89,9 @@ impl Command {
             Self::CopyCurrentUrl => "Copy Current URL",
             Self::TogglePinTab => "Pin / Unpin Active Tab",
             Self::GoHome => "Open Home Folio",
+            Self::NewWindow => "New Window",
+            Self::CloseWindow => "Close Window",
+            Self::OpenHistory => "History & Downloads",
             Self::CheckForUpdates => "Check for Updates",
             Self::InstallUpdate => "Upgrade DrieIce & Relaunch",
             Self::Escape => "Dismiss",
@@ -120,6 +128,9 @@ impl Command {
             Self::CopyCurrentUrl => "⇧⌘C",
             Self::TogglePinTab => "⇧⌘P",
             Self::GoHome => "⇧⌘H",
+            Self::NewWindow => "⌘N",
+            Self::CloseWindow => "⇧⌘W",
+            Self::OpenHistory => "⌘Y",
             Self::CheckForUpdates => "",
             Self::InstallUpdate => "",
             Self::Escape => "⎋",
@@ -140,6 +151,8 @@ mod tests {
         assert!(PALETTE_COMMANDS.contains(&Command::CopyCurrentUrl));
         assert!(PALETTE_COMMANDS.contains(&Command::TogglePinTab));
         assert!(PALETTE_COMMANDS.contains(&Command::GoHome));
+        assert!(PALETTE_COMMANDS.contains(&Command::NewWindow));
+        assert!(PALETTE_COMMANDS.contains(&Command::OpenHistory));
         assert!(PALETTE_COMMANDS.contains(&Command::CheckForUpdates));
         assert_eq!(Command::ToggleTheme.label(), "Toggle Parchment / Obsidian Theme");
         assert_eq!(Command::ToggleTheme.shortcut_hint(), "⇧⌘D");
@@ -153,6 +166,12 @@ mod tests {
         assert_eq!(Command::TogglePinTab.shortcut_hint(), "⇧⌘P");
         assert_eq!(Command::GoHome.label(), "Open Home Folio");
         assert_eq!(Command::GoHome.shortcut_hint(), "⇧⌘H");
+        assert_eq!(Command::NewWindow.label(), "New Window");
+        assert_eq!(Command::NewWindow.shortcut_hint(), "⌘N");
+        assert_eq!(Command::CloseWindow.label(), "Close Window");
+        assert_eq!(Command::CloseWindow.shortcut_hint(), "⇧⌘W");
+        assert_eq!(Command::OpenHistory.label(), "History & Downloads");
+        assert_eq!(Command::OpenHistory.shortcut_hint(), "⌘Y");
         assert_eq!(Command::CheckForUpdates.label(), "Check for Updates");
         assert_eq!(Command::CheckForUpdates.shortcut_hint(), "");
         assert_eq!(Command::InstallUpdate.label(), "Upgrade DrieIce & Relaunch");

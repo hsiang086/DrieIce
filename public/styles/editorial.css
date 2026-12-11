@@ -315,6 +315,23 @@ code {
   white-space: nowrap;
 }
 
+.telemetry-cell--btn {
+  background-color: transparent;
+  color: var(--ink-primary);
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.telemetry-cell--btn:hover,
+.telemetry-cell--btn:focus-visible {
+  background-color: var(--accent-cobalt);
+  color: var(--accent-fg);
+}
+
+.telemetry-cell--btn:hover .telemetry-dot,
+.telemetry-cell--btn:focus-visible .telemetry-dot {
+  background-color: var(--accent-fg);
+}
+
 .telemetry-dot {
   width: 6px;
   height: 6px;
@@ -1234,6 +1251,44 @@ code {
   padding: 14px 28px;
   border-bottom: 1px solid var(--rule-hairline);
   background-color: var(--bg-recessed);
+}
+
+.dossier-section__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.bar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 10px;
+  border: 1px solid var(--rule-strong);
+  background-color: var(--bg-paper);
+  color: var(--ink-primary);
+  white-space: nowrap;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.bar-btn:hover:not(:disabled),
+.bar-btn:focus-visible:not(:disabled) {
+  background-color: var(--inv-bg);
+  color: var(--inv-fg);
+}
+
+.bar-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.dl-error {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  display: block;
+  margin-top: 2px;
 }
 
 /* Full Swiss Tab Table */
