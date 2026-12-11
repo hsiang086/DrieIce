@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DrieIce — System Dossier</title>
-  <link rel="stylesheet" href="drieice://styles/editorial.css">
+  <link rel="stylesheet" href="/styles/editorial.css">
 </head>
 <body>
   <div class="archival-grain" aria-hidden="true"></div>
@@ -57,7 +57,7 @@
         <p class="lead-copy">
           Zero-framework native macOS browser shell. All internal folios are served directly from
           compiled local assets via an origin-locked <code>drieice://</code> custom URL scheme with
-          strict tab lifecycle pooling and native WebKit content rule compilation.
+          strict tab lifecycle pooling, <code>@engine</code> search bangs, and native WebKit content rules.
         </p>
 
         <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">
@@ -134,16 +134,16 @@
         <table class="swiss-table">
           <thead>
             <tr>
-              <th class="micro" style="width:70px;">NO.</th>
-              <th class="micro" style="width:130px;">LIFECYCLE</th>
+              <th class="micro" style="width:84px;">NO.</th>
+              <th class="micro" style="width:124px;">LIFECYCLE</th>
               <th class="micro">TITLE &amp; DESTINATION</th>
               <th class="micro" style="width:190px;">ATTRIBUTES</th>
-              <th class="micro" style="width:230px;">OPERATIONS</th>
+              <th class="micro" style="width:300px;">OPERATIONS</th>
             </tr>
           </thead>
           <tbody id="sys-tab-tbody">
             <tr>
-              <td colspan="5" class="micro micro-muted">AWAITING LIVE STATE FROM DRIEICE://API/STATE.JSON</td>
+              <td colspan="5" class="micro micro-muted">AWAITING LIVE STATE FROM /API/STATE.JSON</td>
             </tr>
           </tbody>
         </table>
@@ -166,7 +166,7 @@
           <div class="plate-frame plate-frame--tall">
             <img
               class="plate-frame__img"
-              src="drieice://assets/art/arch-plate.jpg"
+              src="/assets/art/arch-plate.jpg"
               alt="Giovanni Battista Piranesi architectural etching"
             >
           </div>
@@ -179,8 +179,8 @@
             <h3 class="section-heading" style="font-size:1.55rem;">Custom Scheme &amp; Bridge</h3>
             <p class="lead-copy" style="font-size:13.5px;">
               Internal assets are resolved strictly inside the canonical <code>public/</code> bundle
-              via <code>WKURLSchemeHandler</code>. Native bridge messages reject any origin whose
-              protocol is not <code>drieice</code>.
+              via <code>WKURLSchemeHandler</code> with same-origin routing. Native bridge messages
+              reject any origin whose protocol is not <code>drieice</code>.
             </p>
             <div class="micro micro-muted" style="margin-top:6px;">
               SCHEME: DRIEICE:// · BRIDGE: WKScriptMessageHandler
@@ -193,7 +193,7 @@
           <div class="plate-frame plate-frame--tall">
             <img
               class="plate-frame__img"
-              src="drieice://assets/art/systems-plate.jpg"
+              src="/assets/art/systems-plate.jpg"
               alt="Wenzel Jamnitzer geometric polyhedron copperplate engraving"
             >
           </div>
@@ -219,7 +219,7 @@
           <div class="plate-frame plate-frame--tall">
             <img
               class="plate-frame__img"
-              src="drieice://assets/art/astro-plate.jpg"
+              src="/assets/art/astro-plate.jpg"
               alt="Albrecht Dürer celestial hemisphere woodcut"
             >
           </div>
@@ -243,7 +243,7 @@
       </div>
     </section>
 
-    <!-- [03] COMPLETE KEYBOARD SHORTCUT CONCORDANCE -->
+    <!-- [03] COMPLETE KEYBOARD SHORTCUT CONCORDANCE (BALANCED 12 / 12) -->
     <section class="dossier-section" aria-label="Keyboard shortcut reference">
       <div class="dossier-section__bar">
         <div style="display:flex; align-items:baseline; gap:12px;">
@@ -254,45 +254,218 @@
       </div>
 
       <div class="concordance-grid">
+        <!-- LEFT COLUMN: 12 ROWS -->
         <div class="concordance-col">
-          <div class="shortcut-row"><span class="kbd-stamp micro">⌘L</span><span>Focus Address Bar</span><span class="micro micro-muted">NAVIGATION</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⌘K</span><span>Command &amp; Tab Switcher</span><span class="micro micro-muted">PALETTE</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⌘T</span><span>New Tab (Folio 01)</span><span class="micro micro-muted">TABS</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⇧⌘N</span><span>New Ephemeral Private Tab</span><span class="micro micro-muted">PRIVACY</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⌘W</span><span>Close Active Tab</span><span class="micro micro-muted">TABS</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⇧⌘T</span><span>Reopen Last Closed Tab</span><span class="micro micro-muted">TABS</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⌘1–9</span><span>Switch to Tab Index (9 = Last)</span><span class="micro micro-muted">TABS</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⌃⇥</span><span>Next Tab</span><span class="micro micro-muted">TABS</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⇧⌃⇥</span><span>Previous Tab</span><span class="micro micro-muted">TABS</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⌘[ / ⌘]</span><span>Navigate Back / Forward</span><span class="micro micro-muted">HISTORY</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⌘R / ⇧⌘R</span><span>Reload / Hard Reload from Origin</span><span class="micro micro-muted">NAVIGATION</span></div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>L</kbd></div>
+            <span>Focus Address Bar</span>
+            <span class="micro micro-muted">NAVIGATION</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>K</kbd></div>
+            <span>Command &amp; Tab Switcher</span>
+            <span class="micro micro-muted">PALETTE</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>T</kbd></div>
+            <span>New Tab (Folio 01)</span>
+            <span class="micro micro-muted">TABS</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⇧⌘</span>N</kbd></div>
+            <span>New Ephemeral Private Tab</span>
+            <span class="micro micro-muted">PRIVACY</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>W</kbd></div>
+            <span>Close Active Tab</span>
+            <span class="micro micro-muted">TABS</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⇧⌘</span>T</kbd></div>
+            <span>Reopen Last Closed Tab</span>
+            <span class="micro micro-muted">TABS</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>1–9</kbd></div>
+            <span>Switch to Tab Index (9 = Last)</span>
+            <span class="micro micro-muted">TABS</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group">
+              <kbd class="kbd-stamp"><span class="kbd-sym">⌥⌘→</span></kbd>
+              <span class="kbd-sep">/</span>
+              <kbd class="kbd-stamp"><span class="kbd-sym">⌃⇥</span></kbd>
+            </div>
+            <span>Next Tab</span>
+            <span class="micro micro-muted">TABS</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group">
+              <kbd class="kbd-stamp"><span class="kbd-sym">⌥⌘←</span></kbd>
+              <span class="kbd-sep">/</span>
+              <kbd class="kbd-stamp"><span class="kbd-sym">⇧⌃⇥</span></kbd>
+            </div>
+            <span>Previous Tab</span>
+            <span class="micro micro-muted">TABS</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⇧⌘</span>P</kbd></div>
+            <span>Pin / Unpin Active Tab</span>
+            <span class="micro micro-muted">TABS</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>D</kbd></div>
+            <span>Bookmark / Unbookmark Page</span>
+            <span class="micro micro-muted">BOOKMARKS</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⇧⌘</span>H</kbd></div>
+            <span>Open Home Folio</span>
+            <span class="micro micro-muted">NAVIGATION</span>
+          </div>
         </div>
 
+        <!-- RIGHT COLUMN: 12 ROWS -->
         <div class="concordance-col">
-          <div class="shortcut-row"><span class="kbd-stamp micro">⌘F</span><span>Find in Page</span><span class="micro micro-muted">SEARCH</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⌥⌘S</span><span>Suspend Inactive Background Tabs</span><span class="micro micro-muted">MEMORY</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⇧⌘S</span><span>Toggle WebKit Content Shield</span><span class="micro micro-muted">SHIELD</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⇧⌘D</span><span>Toggle Parchment / Obsidian Theme</span><span class="micro micro-muted">APPEARANCE</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⇧⌘B</span><span>Toggle Zen Mode (Hide Chrome)</span><span class="micro micro-muted">VIEW</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⇧⌘Y</span><span>Open System Dossier</span><span class="micro micro-muted">SYSTEM</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⌘+ / ⌘-</span><span>Zoom In / Zoom Out</span><span class="micro micro-muted">VIEW</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⌘0</span><span>Reset Page Zoom (100%)</span><span class="micro micro-muted">VIEW</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⌥⌘I</span><span>Toggle WebKit Web Inspector</span><span class="micro micro-muted">DEVTOOLS</span></div>
-          <div class="shortcut-row"><span class="kbd-stamp micro">⎋</span><span>Dismiss Switcher / Find / Focus Page</span><span class="micro micro-muted">CONTROL</span></div>
+          <div class="shortcut-row">
+            <div class="kbd-group">
+              <kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>[</kbd>
+              <span class="kbd-sep">/</span>
+              <kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>]</kbd>
+            </div>
+            <span>Navigate Back / Forward</span>
+            <span class="micro micro-muted">HISTORY</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group">
+              <kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>R</kbd>
+              <span class="kbd-sep">/</span>
+              <kbd class="kbd-stamp"><span class="kbd-sym">⇧⌘</span>R</kbd>
+            </div>
+            <span>Reload / Hard Reload from Origin</span>
+            <span class="micro micro-muted">NAVIGATION</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⇧⌘</span>C</kbd></div>
+            <span>Copy Current URL</span>
+            <span class="micro micro-muted">CLIPBOARD</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>F</kbd></div>
+            <span>Find in Page</span>
+            <span class="micro micro-muted">SEARCH</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌥⌘</span>S</kbd></div>
+            <span>Suspend Inactive Background Tabs</span>
+            <span class="micro micro-muted">MEMORY</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⇧⌘</span>S</kbd></div>
+            <span>Toggle WebKit Content Shield</span>
+            <span class="micro micro-muted">SHIELD</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⇧⌘</span>D</kbd></div>
+            <span>Toggle Parchment / Obsidian Theme</span>
+            <span class="micro micro-muted">APPEARANCE</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⇧⌘</span>B</kbd></div>
+            <span>Toggle Zen Mode (Hide Chrome)</span>
+            <span class="micro micro-muted">VIEW</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⇧⌘</span>Y</kbd></div>
+            <span>Open System Dossier</span>
+            <span class="micro micro-muted">SYSTEM</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group">
+              <kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>+</kbd>
+              <span class="kbd-sep">/</span>
+              <kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>-</kbd>
+              <span class="kbd-sep">/</span>
+              <kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>0</kbd>
+            </div>
+            <span>Zoom In / Zoom Out / Reset (100%)</span>
+            <span class="micro micro-muted">VIEW</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌥⌘</span>I</kbd></div>
+            <span>Toggle WebKit Web Inspector</span>
+            <span class="micro micro-muted">DEVTOOLS</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⎋</span></kbd></div>
+            <span>Dismiss Switcher / Find / Focus Page</span>
+            <span class="micro micro-muted">CONTROL</span>
+          </div>
         </div>
+      </div>
+    </section>
+
+    <!-- [04] SEARCH BANG CONCORDANCE -->
+    <section class="dossier-section" aria-label="Search bang concordance">
+      <div class="dossier-section__bar">
+        <div style="display:flex; align-items:baseline; gap:12px;">
+          <span class="micro folio-col__index">[04]</span>
+          <h2 class="section-heading">Search Bang Concordance</h2>
+        </div>
+        <span class="micro micro-muted" id="bangs-count">16 ENGINES CONFIGURED</span>
+      </div>
+
+      <div class="table-wrap">
+        <table class="swiss-table">
+          <thead>
+            <tr>
+              <th class="micro" style="width:140px;">TRIGGER</th>
+              <th class="micro" style="width:180px;">ALIASES</th>
+              <th class="micro" style="width:180px;">ENGINE</th>
+              <th class="micro">QUERY TEMPLATE</th>
+              <th class="micro" style="width:110px;">LAUNCH</th>
+            </tr>
+          </thead>
+          <tbody id="sys-bangs-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="dossier-note micro">
+        TYPE <code>@TRIGGER QUERY</code> IN THE ADDRESS BAR, QUICK SWITCHER (<code>⌘K</code>), OR NEW TAB COMMAND BAR ·
+        EMPTY QUERY OPENS ENGINE HOME · CUSTOMIZE IN <code>~/.config/drieice/config.json</code> (<code>search_engines</code>)
       </div>
     </section>
   </main>
 
   <footer class="colophon-footer micro">
     <span>DRIEICE // SYSTEM DOSSIER (DRIEICE://SYSTEM)</span>
-    <span>ZERO EXTERNAL NETWORK REQUESTS · LOCAL OFL TYPOGRAPHY</span>
+    <span>ZERO EXTERNAL NETWORK REQUESTS · FULL LOCAL OFL TYPOGRAPHY</span>
     <span>PLATES: THE METROPOLITAN MUSEUM OF ART (CC0 1.0)</span>
   </footer>
 
   <script>
     (function () {
       "use strict";
+
+      var FALLBACK_ENGINES = [
+        { trigger: "google", aliases: ["g"], name: "Google", url_template: "www.google.com/search?q={query}" },
+        { trigger: "ddg", aliases: ["d", "duckduckgo"], name: "DuckDuckGo", url_template: "duckduckgo.com/?q={query}" },
+        { trigger: "kagi", aliases: [], name: "Kagi", url_template: "kagi.com/search?q={query}" },
+        { trigger: "perplexity", aliases: ["pplx"], name: "Perplexity", url_template: "www.perplexity.ai/search?q={query}" },
+        { trigger: "github", aliases: ["gh"], name: "GitHub", url_template: "github.com/search?q={query}" },
+        { trigger: "wiki", aliases: ["w", "wikipedia"], name: "Wikipedia", url_template: "en.wikipedia.org/w/index.php?search={query}" },
+        { trigger: "youtube", aliases: ["yt"], name: "YouTube", url_template: "www.youtube.com/results?search_query={query}" },
+        { trigger: "crates", aliases: ["rs"], name: "crates.io", url_template: "crates.io/search?q={query}" },
+        { trigger: "docs", aliases: ["docsrs"], name: "docs.rs", url_template: "docs.rs/releases/search?query={query}" },
+        { trigger: "mdn", aliases: [], name: "MDN Web Docs", url_template: "developer.mozilla.org/en-US/search?q={query}" },
+        { trigger: "arxiv", aliases: [], name: "arXiv", url_template: "arxiv.org/search/?query={query}&searchtype=all" },
+        { trigger: "hn", aliases: [], name: "Hacker News", url_template: "hn.algolia.com/?q={query}" },
+        { trigger: "scholar", aliases: [], name: "Google Scholar", url_template: "scholar.google.com/scholar?q={query}" },
+        { trigger: "maps", aliases: [], name: "Google Maps", url_template: "www.google.com/maps/search/{query}" },
+        { trigger: "reddit", aliases: ["r"], name: "Reddit", url_template: "www.reddit.com/search/?q={query}" },
+        { trigger: "x", aliases: ["twitter"], name: "X", url_template: "x.com/search?q={query}" }
+      ];
 
       function postNative(payload) {
         try {
@@ -317,6 +490,79 @@
         if (typeof secs !== "number" || !isFinite(secs) || secs <= 0) return "—";
         if (secs >= 60) return Math.round(secs / 60) + " MIN";
         return secs + " SEC";
+      }
+
+      function renderSearchBangs(engines) {
+        var tbody = document.getElementById("sys-bangs-tbody");
+        var countEl = document.getElementById("bangs-count");
+        if (!tbody) return;
+        tbody.textContent = "";
+
+        var list = Array.isArray(engines) && engines.length > 0 ? engines : FALLBACK_ENGINES;
+        if (countEl) {
+          countEl.textContent = list.length + (list.length === 1 ? " ENGINE CONFIGURED" : " ENGINES CONFIGURED");
+        }
+
+        list.forEach(function (eng) {
+          var tr = document.createElement("tr");
+
+          var tdTrigger = document.createElement("td");
+          var trigChip = document.createElement("span");
+          trigChip.className = "micro tag-chip tag-chip--cobalt";
+          trigChip.textContent = "@" + String(eng.trigger || "").toUpperCase();
+          tdTrigger.appendChild(trigChip);
+          tr.appendChild(tdTrigger);
+
+          var tdAliases = document.createElement("td");
+          var aliases = Array.isArray(eng.aliases) ? eng.aliases : [];
+          if (aliases.length === 0) {
+            var dash = document.createElement("span");
+            dash.className = "micro micro-muted";
+            dash.textContent = "—";
+            tdAliases.appendChild(dash);
+          } else {
+            var wrap = document.createElement("div");
+            wrap.style.display = "flex";
+            wrap.style.flexWrap = "wrap";
+            wrap.style.gap = "5px";
+            aliases.forEach(function (al) {
+              var chip = document.createElement("span");
+              chip.className = "micro tag-chip";
+              chip.textContent = "@" + String(al).toUpperCase();
+              wrap.appendChild(chip);
+            });
+            tdAliases.appendChild(wrap);
+          }
+          tr.appendChild(tdAliases);
+
+          var tdName = document.createElement("td");
+          var nameSpan = document.createElement("span");
+          nameSpan.className = "table-title";
+          nameSpan.textContent = eng.name || eng.trigger || "Engine";
+          tdName.appendChild(nameSpan);
+          tr.appendChild(tdName);
+
+          var tdTpl = document.createElement("td");
+          var tplCode = document.createElement("code");
+          tplCode.textContent = String(eng.url_template || "").replace(/^https?:\/\//i, "");
+          tdTpl.appendChild(tplCode);
+          tr.appendChild(tdTpl);
+
+          var tdLaunch = document.createElement("td");
+          var openBtn = document.createElement("button");
+          openBtn.type = "button";
+          openBtn.className = "cell-btn micro";
+          openBtn.style.border = "1px solid var(--rule-hairline)";
+          openBtn.style.padding = "5px 9px";
+          openBtn.textContent = "OPEN ↗";
+          openBtn.addEventListener("click", function () {
+            postNative({ action: "navigate", input: "@" + String(eng.trigger || "") });
+          });
+          tdLaunch.appendChild(openBtn);
+          tr.appendChild(tdLaunch);
+
+          tbody.appendChild(tr);
+        });
       }
 
       function renderTabTable(tabs) {
@@ -390,7 +636,7 @@
           }
           if (tab.is_pinned) {
             var pin = document.createElement("span");
-            pin.className = "micro tag-chip";
+            pin.className = "micro tag-chip tag-chip--cobalt";
             pin.textContent = "PIN";
             flagWrap.appendChild(pin);
           }
@@ -402,7 +648,7 @@
           tdFlags.appendChild(flagWrap);
           tr.appendChild(tdFlags);
 
-          // Col 5: Operations
+          // Col 5: Operations (FOCUS | PIN/UNPIN | SUSPEND | CLOSE)
           var tdOps = document.createElement("td");
           var ops = document.createElement("div");
           ops.className = "table-actions";
@@ -414,6 +660,14 @@
           focusBtn.disabled = isActive;
           focusBtn.addEventListener("click", function () {
             postNative({ action: "switch_tab", id: tab.id });
+          });
+
+          var pinBtn = document.createElement("button");
+          pinBtn.type = "button";
+          pinBtn.className = "cell-btn micro";
+          pinBtn.textContent = tab.is_pinned ? "UNPIN" : "PIN";
+          pinBtn.addEventListener("click", function () {
+            postNative({ action: "toggle_pin", id: tab.id });
           });
 
           var suspendBtn = document.createElement("button");
@@ -434,6 +688,7 @@
           });
 
           ops.appendChild(focusBtn);
+          ops.appendChild(pinBtn);
           ops.appendChild(suspendBtn);
           ops.appendChild(closeBtn);
           tdOps.appendChild(ops);
@@ -522,10 +777,11 @@
         if (dot) dot.classList.toggle("telemetry-dot--muted", !shieldOn);
 
         renderTabTable(tabs);
+        renderSearchBangs(state.search_engines);
       }
 
       function refreshState() {
-        return fetch("drieice://api/state.json", { cache: "no-store" })
+        return fetch("/api/state.json", { cache: "no-store" })
           .then(function (resp) {
             if (!resp.ok) throw new Error("state HTTP " + resp.status);
             return resp.json();
@@ -535,7 +791,7 @@
       }
 
       function loadManifest() {
-        fetch("drieice://assets/art/manifest.json", { cache: "force-cache" })
+        fetch("/assets/art/manifest.json", { cache: "force-cache" })
           .then(function (resp) {
             if (!resp.ok) throw new Error("manifest HTTP " + resp.status);
             return resp.json();
@@ -601,6 +857,8 @@
         postNative({ action: "toggle_zen" });
       });
 
+      // Render fallback bang table immediately, then hydrate live state.
+      renderSearchBangs(FALLBACK_ENGINES);
       loadManifest();
       refreshState();
     })();

@@ -11,9 +11,10 @@ use objc2::{define_class, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearanceCustomization, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType,
     NSBox, NSBoxType, NSButton, NSColor, NSControl, NSControlTextEditingDelegate, NSEvent,
-    NSEventMask, NSEventModifierFlags, NSFocusRingType, NSLineBreakMode, NSTextAlignment,
-    NSTextField, NSTextFieldDelegate, NSTextView, NSTitlePosition, NSTitlebarSeparatorStyle,
-    NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSEventMask, NSEventModifierFlags, NSFocusRingType, NSLineBreakMode, NSPasteboard,
+    NSPasteboardTypeString, NSTextAlignment, NSTextField, NSTextFieldDelegate, NSTextView,
+    NSTitlePosition, NSTitlebarSeparatorStyle, NSView, NSWindow, NSWindowDelegate,
+    NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{
     NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer,
@@ -22,9 +23,9 @@ use objc2_web_kit::WKContentRuleList;
 use serde::Serialize;
 
 use crate::core::blocker::compile_rules_json;
-use crate::core::config::{blocklist_path, Bookmark, BrowserConfig, ThemePreference};
+use crate::core::config::{blocklist_path, Bookmark, BrowserConfig, SearchEngine, ThemePreference};
 use crate::core::keymap::{Command, PALETTE_COMMANDS};
-use crate::core::omnibar::{display_url, resolve_input};
+use crate::core::omnibar::{display_url, match_search_engine, resolve_input_with_engines};
 use crate::core::tabs::{TabId, TabLifecycle, TabManager};
 use crate::platform::macos::blocker_bridge::load_or_compile_rules;
 use crate::platform::macos::memory::{current_rss_bytes, MemorySweeper};
@@ -82,6 +83,11 @@ enum LiveOrSuspendedTab {
 
 #[derive(Clone)]
 enum SwitcherItem {
+    Search {
+        engine_name: String,
+        query: String,
+        raw_input: String,
+    },
     Tab {
         id: TabId,
         index_label: String,
@@ -101,6 +107,7 @@ struct EditorialStatePayload {
     max_warm_tabs: usize,
     idle_suspend_secs: u64,
     bookmarks: Vec<Bookmark>,
+    search_engines: Vec<SearchEngine>,
     tabs: Vec<EditorialTabPayload>,
 }
 
@@ -185,6 +192,7 @@ struct BrowserState {
     zen_mode: bool,
     zen_omnibar_temp: bool,
     omnibar_editing: bool,
+    omnibar_engine_badge: Option<String>,
 
     find_visible: bool,
     switcher_visible: bool,
@@ -259,6 +267,7 @@ define_class!(
                 return;
             };
             match control.tag() {
+                TAG_OMNIBAR => ctrl.on_omnibar_text_changed(),
                 TAG_FIND_FIELD => ctrl.on_find_text_changed(),
                 TAG_SWITCHER_FIELD => ctrl.on_switcher_query_changed(),
                 _ => {}
@@ -452,6 +461,7 @@ impl BrowserWindowController {
                 zen_mode: false,
                 zen_omnibar_temp: false,
                 omnibar_editing: false,
+                omnibar_engine_badge: None,
                 find_visible: false,
                 switcher_visible: false,
                 switcher_items: Vec::new(),
@@ -735,6 +745,72 @@ impl BrowserWindowController {
                     self.open_tab(SYSTEM_URL, ephemeral, true);
                 }
             }
+            Command::ToggleBookmark => {
+                let outcome = {
+                    let mut st = self.state.borrow_mut();
+                    let active = st
+                        .tab_manager
+                        .active_tab()
+                        .map(|t| (t.title.clone(), t.url.clone()));
+                    match active {
+                        Some((title, url))
+                            if !url.trim().is_empty()
+                                && !url.eq_ignore_ascii_case("about:blank")
+                                && !is_newtab_url(&url) =>
+                        {
+                            let added = st.config.toggle_bookmark(title, url);
+                            Some((added, st.config.clone()))
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some((added, cfg)) = outcome {
+                    let _ = cfg.save();
+                    self.notify_internal_pages_state_changed();
+                    self.show_status_toast(if added {
+                        "BOOKMARKED".to_string()
+                    } else {
+                        "BOOKMARK REMOVED".to_string()
+                    });
+                }
+            }
+            Command::CopyCurrentUrl => {
+                let url = self
+                    .state
+                    .borrow()
+                    .tab_manager
+                    .active_tab()
+                    .map(|t| t.url.clone());
+                if let Some(url) = url {
+                    let pb = NSPasteboard::generalPasteboard();
+                    pb.clearContents();
+                    let _ = pb.setString_forType(&NSString::from_str(&url), unsafe {
+                        NSPasteboardTypeString
+                    });
+                    self.show_status_toast("URL COPIED".to_string());
+                }
+            }
+            Command::TogglePinTab => {
+                let pinned = {
+                    let mut st = self.state.borrow_mut();
+                    st.tab_manager
+                        .active_id()
+                        .and_then(|id| st.tab_manager.toggle_pin(id))
+                };
+                if let Some(is_pinned) = pinned {
+                    self.rebuild_tab_strip();
+                    self.notify_internal_pages_state_changed();
+                    self.show_status_toast(if is_pinned {
+                        "TAB PINNED".to_string()
+                    } else {
+                        "TAB UNPINNED".to_string()
+                    });
+                }
+            }
+            Command::GoHome => {
+                self.dismiss_switcher(false);
+                self.navigate_active_tab(NEWTAB_URL);
+            }
             Command::Escape => {
                 self.handle_escape();
             }
@@ -774,6 +850,7 @@ impl BrowserWindowController {
             max_warm_tabs: st.config.max_warm_tabs,
             idle_suspend_secs: st.config.idle_suspend_secs,
             bookmarks: st.config.bookmarks.clone(),
+            search_engines: st.config.search_engines.clone(),
             tabs,
         };
         serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())
@@ -1627,8 +1704,14 @@ impl BrowserWindowController {
         match action {
             "navigate" => {
                 if let Some(input) = val.get("input").and_then(|v| v.as_str()) {
-                    let template = self.state.borrow().config.search_engine_template.clone();
-                    let resolved = resolve_input(input, &template);
+                    let resolved = {
+                        let st = self.state.borrow();
+                        resolve_input_with_engines(
+                            input,
+                            &st.config.search_engine_template,
+                            &st.config.search_engines,
+                        )
+                    };
                     self.navigate_active_tab(&resolved);
                 }
             }
@@ -1650,6 +1733,20 @@ impl BrowserWindowController {
                         self.update_status_pill();
                         self.notify_internal_pages_state_changed();
                         self.show_status_toast("SUSPENDED 1 TAB".to_string());
+                    }
+                }
+            }
+            "toggle_pin" => {
+                if let Some(id) = val.get("id").and_then(|v| v.as_u64()) {
+                    let pinned = self.state.borrow_mut().tab_manager.toggle_pin(TabId(id));
+                    if let Some(is_pinned) = pinned {
+                        self.rebuild_tab_strip();
+                        self.notify_internal_pages_state_changed();
+                        self.show_status_toast(if is_pinned {
+                            "TAB PINNED".to_string()
+                        } else {
+                            "TAB UNPINNED".to_string()
+                        });
                     }
                 }
             }
@@ -1737,22 +1834,44 @@ impl BrowserWindowController {
         self.apply_omnibar_border(&p, true);
     }
 
+    fn on_omnibar_text_changed(&self) {
+        let raw = self.ui.omnibar.stringValue().to_string();
+        let changed = {
+            let mut st = self.state.borrow_mut();
+            let next_badge = match_search_engine(&raw, &st.config.search_engines)
+                .map(|m| format!("[@{}]", m.engine.trigger.to_uppercase()));
+            if st.omnibar_engine_badge != next_badge {
+                st.omnibar_engine_badge = next_badge;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.update_status_pill();
+        }
+    }
+
     fn on_omnibar_end_editing(&self) {
-        let (needs_layout, theme) = {
+        let (needs_layout, theme, had_badge) = {
             let mut st = self.state.borrow_mut();
             st.omnibar_editing = false;
+            let had_badge = st.omnibar_engine_badge.take().is_some();
             let collapse = if st.zen_mode && st.zen_omnibar_temp {
                 st.zen_omnibar_temp = false;
                 true
             } else {
                 false
             };
-            (collapse, st.config.theme)
+            (collapse, st.config.theme, had_badge)
         };
 
         let p = EditorialPalette::for_theme(theme);
         self.apply_omnibar_border(&p, false);
         self.sync_omnibar_text();
+        if had_badge {
+            self.update_status_pill();
+        }
         if needs_layout {
             self.layout_views();
         }
@@ -1765,7 +1884,11 @@ impl BrowserWindowController {
                     let raw = self.ui.omnibar.stringValue().to_string();
                     let (resolved, active_id, theme) = {
                         let st = self.state.borrow();
-                        let resolved = resolve_input(&raw, &st.config.search_engine_template);
+                        let resolved = resolve_input_with_engines(
+                            &raw,
+                            &st.config.search_engine_template,
+                            &st.config.search_engines,
+                        );
                         (resolved, st.tab_manager.active_id(), st.config.theme)
                     };
                     if let (Some(id), Some(host)) = (active_id, self.active_live_host()) {
@@ -1779,6 +1902,7 @@ impl BrowserWindowController {
                     {
                         let mut st = self.state.borrow_mut();
                         st.omnibar_editing = false;
+                        st.omnibar_engine_badge = None;
                         if st.zen_mode {
                             st.zen_omnibar_temp = false;
                         }
@@ -1787,6 +1911,7 @@ impl BrowserWindowController {
                     self.apply_omnibar_border(&p, false);
                     self.layout_views();
                     self.sync_omnibar_text();
+                    self.update_status_pill();
                     self.focus_active_webview();
                     return true;
                 }
@@ -1794,6 +1919,7 @@ impl BrowserWindowController {
                     let theme = {
                         let mut st = self.state.borrow_mut();
                         st.omnibar_editing = false;
+                        st.omnibar_engine_badge = None;
                         if st.zen_mode {
                             st.zen_omnibar_temp = false;
                         }
@@ -1803,6 +1929,7 @@ impl BrowserWindowController {
                     self.apply_omnibar_border(&p, false);
                     self.layout_views();
                     self.sync_omnibar_text();
+                    self.update_status_pill();
                     self.focus_active_webview();
                     return true;
                 }
@@ -1934,6 +2061,13 @@ impl BrowserWindowController {
 
         {
             let st = self.state.borrow();
+            if let Some(matched) = match_search_engine(raw_query, &st.config.search_engines) {
+                items.push(SwitcherItem::Search {
+                    engine_name: matched.engine.name.clone(),
+                    query: matched.query.trim().to_string(),
+                    raw_input: raw_query.to_string(),
+                });
+            }
             for (idx, tab) in st.tab_manager.tabs().iter().enumerate() {
                 let subtitle = display_url(&tab.url);
                 let matches = q.is_empty()
@@ -2000,6 +2134,17 @@ impl BrowserWindowController {
             return;
         };
         match item {
+            SwitcherItem::Search { raw_input, .. } => {
+                let resolved = {
+                    let st = self.state.borrow();
+                    resolve_input_with_engines(
+                        &raw_input,
+                        &st.config.search_engine_template,
+                        &st.config.search_engines,
+                    )
+                };
+                self.navigate_active_tab(&resolved);
+            }
             SwitcherItem::Tab { id, .. } => self.activate_tab(id),
             SwitcherItem::Action(cmd) => self.handle_command(cmd),
         }
@@ -2047,6 +2192,16 @@ impl BrowserWindowController {
             }
 
             let (prefix, primary, right_text) = match item {
+                SwitcherItem::Search {
+                    engine_name, query, ..
+                } => {
+                    let label = if query.is_empty() {
+                        format!("OPEN {} · HOME", engine_name.to_uppercase())
+                    } else {
+                        format!("SEARCH {} · \"{}\"", engine_name.to_uppercase(), query)
+                    };
+                    ("@".to_string(), label, "↩".to_string())
+                }
                 SwitcherItem::Tab {
                     index_label,
                     title,
@@ -2226,10 +2381,31 @@ impl BrowserWindowController {
     }
 
     fn update_status_pill(&self) {
-        let (text, theme, is_toast) = {
+        let (text, theme, highlight_cobalt) = {
             let st = self.state.borrow();
-            if let Some(toast) = &st.status_toast {
-                (Some(format!("[{}]", toast.to_uppercase())), st.config.theme, true)
+            if st.omnibar_editing {
+                if let Some(badge) = &st.omnibar_engine_badge {
+                    (Some(badge.clone()), st.config.theme, true)
+                } else if let Some(toast) = &st.status_toast {
+                    (
+                        Some(format!("[{}]", toast.to_uppercase())),
+                        st.config.theme,
+                        true,
+                    )
+                } else {
+                    let suspended = st.tab_manager.suspended_count();
+                    if suspended > 0 {
+                        (Some(format!("[{:02} ZZZ]", suspended)), st.config.theme, false)
+                    } else {
+                        (None, st.config.theme, false)
+                    }
+                }
+            } else if let Some(toast) = &st.status_toast {
+                (
+                    Some(format!("[{}]", toast.to_uppercase())),
+                    st.config.theme,
+                    true,
+                )
             } else {
                 let suspended = st.tab_manager.suspended_count();
                 if suspended > 0 {
@@ -2243,7 +2419,7 @@ impl BrowserWindowController {
         let p = EditorialPalette::for_theme(theme);
         match text {
             Some(msg) => {
-                let color = if is_toast {
+                let color = if highlight_cobalt {
                     &p.accent_cobalt
                 } else {
                     &p.ink_muted
@@ -2453,6 +2629,33 @@ impl BrowserWindowController {
 
             let mut content_x = 30.0;
 
+            // Archival [PIN] badge for pinned tabs
+            if tab.is_pinned {
+                let pin_w = 34.0;
+                let pin_box = make_custom_box(
+                    self.mtm,
+                    NSRect::new(NSPoint::new(content_x, 6.0), NSSize::new(pin_w, 16.0)),
+                );
+                pin_box.setBorderWidth(1.0);
+                pin_box.setBorderColor(&p.rule_strong);
+                pin_box.setFillColor(&p.bg_paper);
+                let pin_lbl = make_attributed_label(
+                    self.mtm,
+                    &tracked_label_aligned(
+                        "PIN",
+                        &badge_font,
+                        &p.accent_cobalt,
+                        0.8,
+                        NSTextAlignment::Center,
+                        NSLineBreakMode::ByClipping,
+                    ),
+                    NSRect::new(NSPoint::new(0.0, 1.0), NSSize::new(pin_w, 14.0)),
+                );
+                pin_box.addSubview(&pin_lbl);
+                cell.addSubview(&pin_box);
+                content_x += pin_w + 5.0;
+            }
+
             // Sharp inverted [PRIV] badge for ephemeral tabs
             if tab.is_ephemeral {
                 let priv_w = 40.0;
@@ -2483,11 +2686,7 @@ impl BrowserWindowController {
             let zzz_w = if is_suspended { 38.0 } else { 0.0 };
             let title_w = (tab_w - content_x - close_w - zzz_w - 4.0).max(20.0);
 
-            let title_text = if tab.is_pinned {
-                format!("▪ {}", tab.title)
-            } else {
-                tab.title.clone()
-            };
+            let title_text = tab.title.clone();
 
             let title_attr = if is_suspended {
                 tracked_label(&title_text, &suspended_font, &p.ink_muted, 0.1)

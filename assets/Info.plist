@@ -8,6 +8,8 @@
     <string>DrieIce</string>
     <key>CFBundleExecutable</key>
     <string>drieice</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.drieice.browser</string>
     <key>CFBundleInfoDictionaryVersion</key>

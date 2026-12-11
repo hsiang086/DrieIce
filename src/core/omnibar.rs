@@ -1,7 +1,60 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 use url::Url;
 
-use crate::core::config::DEFAULT_SEARCH_TEMPLATE;
+use crate::core::config::{SearchEngine, DEFAULT_SEARCH_TEMPLATE};
+
+/// Result of matching a leading `@engine` search bang against configured engines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineMatch<'a> {
+    pub engine: &'a SearchEngine,
+    pub query: &'a str,
+}
+
+/// Matches a leading `@trigger` or `@alias` token (case-insensitive) against `engines`.
+///
+/// Requires `'@'` at index 0 after trimming leading whitespace so email addresses
+/// like `alice@example.com` are never treated as search bangs.
+pub fn match_search_engine<'a>(
+    input: &'a str,
+    engines: &'a [SearchEngine],
+) -> Option<EngineMatch<'a>> {
+    let trimmed = input.trim_start();
+    let rest = trimmed.strip_prefix('@')?;
+    let (token, query) = match rest.find(|c: char| c.is_ascii_whitespace()) {
+        Some(idx) => (&rest[..idx], rest[idx..].trim()),
+        None => (rest, ""),
+    };
+    if token.is_empty() {
+        return None;
+    }
+
+    let engine = engines.iter().find(|eng| {
+        eng.trigger.eq_ignore_ascii_case(token)
+            || eng
+                .aliases
+                .iter()
+                .any(|alias| alias.eq_ignore_ascii_case(token))
+    })?;
+
+    Some(EngineMatch { engine, query })
+}
+
+/// Resolves user omnibar input with `@engine` bang expansion before falling back to
+/// standard URL/search resolution (`resolve_input`).
+pub fn resolve_input_with_engines(
+    input: &str,
+    default_search_template: &str,
+    engines: &[SearchEngine],
+) -> String {
+    if let Some(matched) = match_search_engine(input, engines) {
+        let q = matched.query.trim();
+        if q.is_empty() {
+            return matched.engine.home_url.clone();
+        }
+        return build_search_url(q, &matched.engine.url_template);
+    }
+    resolve_input(input, default_search_template)
+}
 
 const DIRECT_COLON_SCHEMES: &[&str] = &[
     "about:",
@@ -344,5 +397,64 @@ mod tests {
         assert_eq!(display_url("http://localhost:3000/"), "localhost:3000");
         assert_eq!(display_url("http://localhost:3000/app"), "localhost:3000/app");
         assert_eq!(display_url("file:///tmp/test.html"), "file:///tmp/test.html");
+    }
+
+    #[test]
+    fn matches_and_resolves_search_engine_bangs() {
+        let engines = crate::core::config::default_search_engines();
+
+        // Direct trigger + multi-word query.
+        let m = match_search_engine("@google rust objc2", &engines).unwrap();
+        assert_eq!(m.engine.name, "Google");
+        assert_eq!(m.query, "rust objc2");
+        assert_eq!(
+            resolve_input_with_engines("@google rust objc2", DDG, &engines),
+            "https://www.google.com/search?q=rust%20objc2"
+        );
+
+        // Short alias with empty query -> home_url.
+        let m_home = match_search_engine("@g", &engines).unwrap();
+        assert_eq!(m_home.engine.trigger, "google");
+        assert_eq!(m_home.query, "");
+        assert_eq!(
+            resolve_input_with_engines("@g", DDG, &engines),
+            "https://www.google.com/"
+        );
+
+        // Case-insensitive aliases.
+        assert_eq!(
+            resolve_input_with_engines("@GH tokio", DDG, &engines),
+            "https://github.com/search?q=tokio"
+        );
+        assert_eq!(
+            resolve_input_with_engines("@RS serde", DDG, &engines),
+            "https://crates.io/search?q=serde"
+        );
+        assert_eq!(
+            resolve_input_with_engines("  @yt lofi beats", DDG, &engines),
+            "https://www.youtube.com/results?search_query=lofi%20beats"
+        );
+        assert_eq!(
+            resolve_input_with_engines("@maps tokyo station", DDG, &engines),
+            "https://www.google.com/maps/search/tokyo%20station"
+        );
+
+        // Unknown @bang falls back to default search template.
+        assert!(match_search_engine("@nope query", &engines).is_none());
+        assert_eq!(
+            resolve_input_with_engines("@nope query", DDG, &engines),
+            "https://duckduckgo.com/?q=%40nope%20query"
+        );
+
+        // Bare `@` is not matched.
+        assert!(match_search_engine("@", &engines).is_none());
+
+        // Email address must NOT be matched as a search bang.
+        assert!(match_search_engine("alice@example.com", &engines).is_none());
+        assert!(match_search_engine("alice@google.com", &engines).is_none());
+        assert_eq!(
+            resolve_input_with_engines("alice@example.com", DDG, &engines),
+            "https://duckduckgo.com/?q=alice%40example.com"
+        );
     }
 }

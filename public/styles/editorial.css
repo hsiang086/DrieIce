@@ -6,7 +6,7 @@
 
 @font-face {
   font-family: "Instrument Serif";
-  src: url("drieice://assets/fonts/InstrumentSerif-Regular.woff2") format("woff2");
+  src: url("/assets/fonts/InstrumentSerif-Regular.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -14,7 +14,7 @@
 
 @font-face {
   font-family: "Instrument Serif";
-  src: url("drieice://assets/fonts/InstrumentSerif-Italic.woff2") format("woff2");
+  src: url("/assets/fonts/InstrumentSerif-Italic.woff2") format("woff2");
   font-weight: 400;
   font-style: italic;
   font-display: swap;
@@ -22,7 +22,7 @@
 
 @font-face {
   font-family: "JetBrains Mono";
-  src: url("drieice://assets/fonts/JetBrainsMono-Regular.woff2") format("woff2");
+  src: url("/assets/fonts/JetBrainsMono-Regular.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -30,7 +30,7 @@
 
 @font-face {
   font-family: "JetBrains Mono";
-  src: url("drieice://assets/fonts/JetBrainsMono-Medium.woff2") format("woff2");
+  src: url("/assets/fonts/JetBrainsMono-Medium.woff2") format("woff2");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -38,7 +38,7 @@
 
 @font-face {
   font-family: "Inter";
-  src: url("drieice://assets/fonts/Inter-Regular.woff2") format("woff2");
+  src: url("/assets/fonts/Inter-Regular.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -46,7 +46,7 @@
 
 @font-face {
   font-family: "Inter";
-  src: url("drieice://assets/fonts/Inter-Medium.woff2") format("woff2");
+  src: url("/assets/fonts/Inter-Medium.woff2") format("woff2");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -165,6 +165,16 @@ button {
 img {
   display: block;
   max-width: 100%;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  font-weight: 500;
+  padding: 1px 5px;
+  border: 1px solid var(--rule-hairline);
+  background-color: var(--bg-recessed);
+  color: var(--ink-primary);
 }
 
 /* Fixed archival paper grain overlay (3.5% opacity, 100% inline SVG, zero network) */
@@ -400,6 +410,68 @@ img {
   color: var(--accent-cobalt);
   background-color: var(--bg-recessed);
   user-select: none;
+  white-space: nowrap;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.command-form__prefix--engine {
+  background-color: var(--accent-cobalt);
+  color: var(--accent-fg);
+  border-right-color: var(--accent-cobalt);
+}
+
+/* Search Bang Quick Bar flush beneath #command-form */
+.bang-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  border: 1px solid var(--rule-hairline);
+  border-top: none;
+  background-color: var(--bg-recessed);
+}
+
+.bang-bar__label {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-right: 1px solid var(--rule-hairline);
+  color: var(--ink-muted);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.bang-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-right: 1px solid var(--rule-hairline);
+  background-color: var(--bg-base);
+  color: var(--ink-primary);
+  transition: background-color 110ms ease, color 110ms ease;
+  white-space: nowrap;
+}
+
+.bang-chip:last-child {
+  border-right: none;
+}
+
+.bang-chip__name {
+  color: var(--ink-muted);
+  font-size: 10px;
+}
+
+.bang-chip:hover,
+.bang-chip:focus-visible,
+.bang-chip--active {
+  background-color: var(--accent-cobalt);
+  color: var(--accent-fg);
+}
+
+.bang-chip:hover .bang-chip__name,
+.bang-chip:focus-visible .bang-chip__name,
+.bang-chip--active .bang-chip__name {
+  color: var(--accent-fg);
 }
 
 .command-form__input {
@@ -907,10 +979,12 @@ img {
 }
 
 .spec-cell__value {
-  font-family: var(--font-display);
-  font-size: 26px;
-  line-height: 1;
-  letter-spacing: -0.02em;
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
 }
 
@@ -992,10 +1066,12 @@ img {
 }
 
 .gauge-readout__big {
-  font-family: var(--font-display);
-  font-size: 46px;
-  line-height: 0.95;
-  letter-spacing: -0.025em;
+  font-family: var(--font-mono);
+  font-size: 34px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
 }
 
 .gauge-track {
@@ -1132,7 +1208,7 @@ img {
 
 .shortcut-row {
   display: grid;
-  grid-template-columns: 110px 1fr auto;
+  grid-template-columns: minmax(168px, auto) 1fr auto;
   align-items: center;
   gap: 14px;
   padding: 10px 24px;
@@ -1143,15 +1219,53 @@ img {
   border-bottom: none;
 }
 
+.kbd-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .kbd-stamp {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 72px;
-  padding: 3px 8px;
+  gap: 1px;
+  white-space: nowrap;
+  min-width: 34px;
+  padding: 3px 7px;
   border: 1px solid var(--rule-strong);
   background-color: var(--bg-paper);
   color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+}
+
+.kbd-sep {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-muted);
+  user-select: none;
+}
+
+.kbd-sym {
+  font-family: "SF Pro Text", "SF Mono", -apple-system, "Apple Symbols", sans-serif;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1;
+  display: inline-block;
+}
+
+.dossier-note {
+  padding: 12px 28px;
+  border-top: 1px solid var(--rule-hairline);
+  background-color: var(--bg-recessed);
+  color: var(--ink-muted);
 }
 
 /* Editorial Colophon Footer */

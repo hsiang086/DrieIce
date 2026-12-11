@@ -43,6 +43,146 @@ pub struct Bookmark {
     pub tag: String,
 }
 
+/// Configured `@engine` search bang definition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchEngine {
+    pub trigger: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    pub name: String,
+    pub url_template: String,
+    pub home_url: String,
+}
+
+/// Curated set of 16 default `@engine` search bangs.
+pub fn default_search_engines() -> Vec<SearchEngine> {
+    let entries: &[(&str, &[&str], &str, &str, &str)] = &[
+        (
+            "google",
+            &["g"],
+            "Google",
+            "https://www.google.com/search?q={query}",
+            "https://www.google.com/",
+        ),
+        (
+            "ddg",
+            &["d", "duckduckgo"],
+            "DuckDuckGo",
+            "https://duckduckgo.com/?q={query}",
+            "https://duckduckgo.com/",
+        ),
+        (
+            "kagi",
+            &[],
+            "Kagi",
+            "https://kagi.com/search?q={query}",
+            "https://kagi.com/",
+        ),
+        (
+            "perplexity",
+            &["pplx"],
+            "Perplexity",
+            "https://www.perplexity.ai/search?q={query}",
+            "https://www.perplexity.ai/",
+        ),
+        (
+            "github",
+            &["gh"],
+            "GitHub",
+            "https://github.com/search?q={query}",
+            "https://github.com/",
+        ),
+        (
+            "wiki",
+            &["w", "wikipedia"],
+            "Wikipedia",
+            "https://en.wikipedia.org/w/index.php?search={query}",
+            "https://en.wikipedia.org/",
+        ),
+        (
+            "youtube",
+            &["yt"],
+            "YouTube",
+            "https://www.youtube.com/results?search_query={query}",
+            "https://www.youtube.com/",
+        ),
+        (
+            "crates",
+            &["rs"],
+            "crates.io",
+            "https://crates.io/search?q={query}",
+            "https://crates.io/",
+        ),
+        (
+            "docs",
+            &["docsrs"],
+            "docs.rs",
+            "https://docs.rs/releases/search?query={query}",
+            "https://docs.rs/",
+        ),
+        (
+            "mdn",
+            &[],
+            "MDN Web Docs",
+            "https://developer.mozilla.org/en-US/search?q={query}",
+            "https://developer.mozilla.org/",
+        ),
+        (
+            "arxiv",
+            &[],
+            "arXiv",
+            "https://arxiv.org/search/?query={query}&searchtype=all",
+            "https://arxiv.org/",
+        ),
+        (
+            "hn",
+            &[],
+            "Hacker News",
+            "https://hn.algolia.com/?q={query}",
+            "https://news.ycombinator.com/",
+        ),
+        (
+            "scholar",
+            &[],
+            "Google Scholar",
+            "https://scholar.google.com/scholar?q={query}",
+            "https://scholar.google.com/",
+        ),
+        (
+            "maps",
+            &[],
+            "Google Maps",
+            "https://www.google.com/maps/search/{query}",
+            "https://www.google.com/maps",
+        ),
+        (
+            "reddit",
+            &["r"],
+            "Reddit",
+            "https://www.reddit.com/search/?q={query}",
+            "https://www.reddit.com/",
+        ),
+        (
+            "x",
+            &["twitter"],
+            "X",
+            "https://x.com/search?q={query}",
+            "https://x.com/",
+        ),
+    ];
+
+    entries
+        .iter()
+        .map(|&(trigger, aliases, name, url_template, home_url)| SearchEngine {
+            trigger: trigger.to_string(),
+            aliases: aliases.iter().map(|s| (*s).to_string()).collect(),
+            name: name.to_string(),
+            url_template: url_template.to_string(),
+            home_url: home_url.to_string(),
+        })
+        .collect()
+}
+
 /// Default Reading Room bookmarks for first-run installations.
 pub fn default_bookmarks() -> Vec<Bookmark> {
     vec![
@@ -101,6 +241,9 @@ pub struct BrowserConfig {
     pub theme: ThemePreference,
     /// Reading Room bookmarks surfaced on `drieice://newtab`.
     pub bookmarks: Vec<Bookmark>,
+    /// `@engine` search bang definitions (overrideable in `config.json`).
+    #[serde(default = "default_search_engines")]
+    pub search_engines: Vec<SearchEngine>,
 }
 
 impl Default for BrowserConfig {
@@ -115,6 +258,7 @@ impl Default for BrowserConfig {
             ephemeral_by_default: false,
             theme: ThemePreference::Parchment,
             bookmarks: default_bookmarks(),
+            search_engines: default_search_engines(),
         }
     }
 }
@@ -172,7 +316,7 @@ impl BrowserConfig {
         fs::write(path, json)
     }
 
-    /// Normalizes empty critical strings back to safe defaults.
+    /// Normalizes empty critical strings back to safe defaults and drops malformed search engines.
     pub fn sanitized(mut self) -> Self {
         if self.search_engine_template.trim().is_empty() {
             self.search_engine_template = DEFAULT_SEARCH_TEMPLATE.to_string();
@@ -180,7 +324,68 @@ impl BrowserConfig {
         if self.homepage.trim().is_empty() {
             self.homepage = DEFAULT_HOMEPAGE.to_string();
         }
+        self.search_engines.retain_mut(|eng| {
+            eng.trigger = eng.trigger.trim().to_string();
+            eng.name = eng.name.trim().to_string();
+            eng.url_template = eng.url_template.trim().to_string();
+            eng.home_url = eng.home_url.trim().to_string();
+            eng.aliases = eng
+                .aliases
+                .iter()
+                .map(|a| a.trim().to_string())
+                .filter(|a| !a.is_empty())
+                .collect();
+            !eng.trigger.is_empty() && !eng.url_template.is_empty()
+        });
         self
+    }
+
+    /// Toggles a bookmark by URL: removes matching bookmark and returns `false`,
+    /// or appends a new `SAVED` bookmark and returns `true`.
+    pub fn toggle_bookmark(&mut self, label: String, url: String) -> bool {
+        let trimmed_url = url.trim();
+        let target_key = normalized_bookmark_url(trimmed_url);
+
+        let before = self.bookmarks.len();
+        self.bookmarks
+            .retain(|b| normalized_bookmark_url(&b.url) != target_key);
+        if self.bookmarks.len() < before {
+            return false;
+        }
+
+        let clean_label = {
+            let trimmed = label.trim();
+            if !trimmed.is_empty() {
+                trimmed.to_string()
+            } else {
+                let disp = crate::core::omnibar::display_url(trimmed_url);
+                if disp.is_empty() {
+                    trimmed_url.to_string()
+                } else {
+                    disp
+                }
+            }
+        };
+
+        self.bookmarks.push(Bookmark {
+            label: clean_label,
+            url: trimmed_url.to_string(),
+            tag: "SAVED".to_string(),
+        });
+        true
+    }
+}
+
+fn normalized_bookmark_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Ok(parsed) = url::Url::parse(trimmed) {
+        let mut s = parsed.to_string();
+        if parsed.path() == "/" && parsed.query().is_none() && parsed.fragment().is_none() && s.ends_with('/') {
+            s.pop();
+        }
+        s
+    } else {
+        trimmed.trim_end_matches('/').to_string()
     }
 }
 
@@ -214,6 +419,36 @@ mod tests {
         assert_eq!(cfg.bookmarks.len(), 6);
         assert_eq!(cfg.bookmarks[0].label, "Hacker News");
         assert_eq!(cfg.bookmarks[5].label, "arXiv");
+        assert_eq!(cfg.search_engines.len(), 16);
+        assert_eq!(cfg.search_engines[0].trigger, "google");
+        assert_eq!(cfg.search_engines[15].trigger, "x");
+    }
+
+    #[test]
+    fn toggle_bookmark_adds_and_removes_normalized_urls() {
+        let mut cfg = BrowserConfig::default();
+        let initial_len = cfg.bookmarks.len();
+
+        // Add new bookmark.
+        assert!(cfg.toggle_bookmark(
+            "Example".to_string(),
+            "https://example.com/".to_string()
+        ));
+        assert_eq!(cfg.bookmarks.len(), initial_len + 1);
+        let added = cfg.bookmarks.last().unwrap();
+        assert_eq!(added.label, "Example");
+        assert_eq!(added.tag, "SAVED");
+
+        // Toggling same URL without trailing slash / different host case removes it.
+        assert!(!cfg.toggle_bookmark(
+            "Ignored".to_string(),
+            "HTTPS://EXAMPLE.COM".to_string()
+        ));
+        assert_eq!(cfg.bookmarks.len(), initial_len);
+
+        // Empty label falls back to display_url.
+        assert!(cfg.toggle_bookmark("   ".to_string(), "https://www.rust-lang.org/".to_string()));
+        assert_eq!(cfg.bookmarks.last().unwrap().label, "rust-lang.org");
     }
 
     #[test]
@@ -251,6 +486,13 @@ mod tests {
                 label: "Docs".to_string(),
                 url: "https://docs.rs".to_string(),
                 tag: "MANUAL".to_string(),
+            }],
+            search_engines: vec![SearchEngine {
+                trigger: "custom".to_string(),
+                aliases: vec!["c".to_string()],
+                name: "Custom".to_string(),
+                url_template: "https://custom.example/?q={query}".to_string(),
+                home_url: "https://custom.example/".to_string(),
             }],
         };
 
@@ -295,6 +537,7 @@ mod tests {
         assert!(loaded.blocker_enabled);
         assert_eq!(loaded.theme, ThemePreference::Parchment);
         assert_eq!(loaded.bookmarks, default_bookmarks());
+        assert_eq!(loaded.search_engines, default_search_engines());
 
         let _ = fs::remove_dir_all(&dir);
     }

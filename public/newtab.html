@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DrieIce — Folio 01</title>
-  <link rel="stylesheet" href="drieice://styles/editorial.css">
+  <link rel="stylesheet" href="/styles/editorial.css">
 </head>
 <body>
   <div class="archival-grain" aria-hidden="true"></div>
@@ -59,53 +59,84 @@
             </h1>
             <p class="lead-copy">
               An ultra-minimal macOS browser compiled in Rust against native AppKit and WebKit.
-              Automatic tab suspension, compiled content blocking, and zero telemetry.
+              Automatic tab suspension, compiled content blocking, and <code>@engine</code> search bangs.
             </p>
           </div>
 
-          <form class="command-form" id="command-form" autocomplete="off">
-            <label for="command-input" class="command-form__prefix micro" aria-label="Navigate or search">
-              CMD /
-            </label>
-            <input
-              id="command-input"
-              class="command-form__input"
-              type="text"
-              placeholder="ENTER URL OR SEARCH QUERY — DUCKDUCKGO"
-              spellcheck="false"
-              autocapitalize="off"
-              autocomplete="off"
-              autofocus
-            >
-            <button type="submit" class="command-form__submit micro">
-              [ EXECUTE ↗ ]
-            </button>
-          </form>
+          <div>
+            <form class="command-form" id="command-form" autocomplete="off">
+              <label for="command-input" id="command-prefix" class="command-form__prefix micro" aria-label="Navigate or search">
+                CMD /
+              </label>
+              <input
+                id="command-input"
+                class="command-form__input"
+                type="text"
+                placeholder="ENTER URL, QUERY, OR @ENGINE (E.G. @GH RUST)"
+                spellcheck="false"
+                autocapitalize="off"
+                autocomplete="off"
+                autofocus
+              >
+              <button type="submit" class="command-form__submit micro">
+                [ EXECUTE ↗ ]
+              </button>
+            </form>
+
+            <!-- SEARCH BANG QUICK BAR -->
+            <div class="bang-bar" id="bang-bar" aria-label="Quick search engine bangs">
+              <span class="bang-bar__label micro">BANGS</span>
+              <button type="button" class="bang-chip micro" data-trigger="google" data-insert="@g ">
+                <span>@G</span><span class="bang-chip__name">GOOGLE</span>
+              </button>
+              <button type="button" class="bang-chip micro" data-trigger="ddg" data-insert="@ddg ">
+                <span>@DDG</span><span class="bang-chip__name">DDG</span>
+              </button>
+              <button type="button" class="bang-chip micro" data-trigger="github" data-insert="@gh ">
+                <span>@GH</span><span class="bang-chip__name">GITHUB</span>
+              </button>
+              <button type="button" class="bang-chip micro" data-trigger="wiki" data-insert="@w ">
+                <span>@W</span><span class="bang-chip__name">WIKI</span>
+              </button>
+              <button type="button" class="bang-chip micro" data-trigger="youtube" data-insert="@yt ">
+                <span>@YT</span><span class="bang-chip__name">YT</span>
+              </button>
+              <button type="button" class="bang-chip micro" data-trigger="crates" data-insert="@rs ">
+                <span>@RS</span><span class="bang-chip__name">CRATES</span>
+              </button>
+              <button type="button" class="bang-chip micro" data-trigger="hn" data-insert="@hn ">
+                <span>@HN</span><span class="bang-chip__name">HN</span>
+              </button>
+              <button type="button" class="bang-chip micro" data-trigger="arxiv" data-insert="@arxiv ">
+                <span>@ARXIV</span><span class="bang-chip__name">ARXIV</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div class="cheat-strip" aria-label="Keyboard shortcuts">
           <div class="cheat-cell">
-            <span class="micro cheat-cell__key">⌘L</span>
+            <span class="micro cheat-cell__key"><span class="kbd-sym">⌘</span>L</span>
             <span class="micro cheat-cell__desc">ADDRESS BAR</span>
           </div>
           <div class="cheat-cell">
-            <span class="micro cheat-cell__key">⌘K</span>
+            <span class="micro cheat-cell__key"><span class="kbd-sym">⌘</span>K</span>
             <span class="micro cheat-cell__desc">SWITCHER</span>
           </div>
           <div class="cheat-cell">
-            <span class="micro cheat-cell__key">⌥⌘S</span>
-            <span class="micro cheat-cell__desc">SUSPEND IDLE</span>
+            <span class="micro cheat-cell__key"><span class="kbd-sym">⌘</span>D</span>
+            <span class="micro cheat-cell__desc">BOOKMARK</span>
           </div>
           <div class="cheat-cell">
-            <span class="micro cheat-cell__key">⇧⌘D</span>
-            <span class="micro cheat-cell__desc">THEME</span>
+            <span class="micro cheat-cell__key"><span class="kbd-sym">⇧⌘</span>C</span>
+            <span class="micro cheat-cell__desc">COPY URL</span>
           </div>
           <div class="cheat-cell">
-            <span class="micro cheat-cell__key">⇧⌘B</span>
-            <span class="micro cheat-cell__desc">ZEN MODE</span>
+            <span class="micro cheat-cell__key"><span class="kbd-sym">⇧⌘</span>P</span>
+            <span class="micro cheat-cell__desc">PIN TAB</span>
           </div>
           <div class="cheat-cell">
-            <span class="micro cheat-cell__key">⇧⌘Y</span>
+            <span class="micro cheat-cell__key"><span class="kbd-sym">⇧⌘</span>Y</span>
             <span class="micro cheat-cell__desc">SYSTEM LEDGER</span>
           </div>
         </div>
@@ -117,7 +148,7 @@
           <span class="hero-plate-stamp micro" id="hero-license">CC0 PUBLIC DOMAIN</span>
           <img
             class="hero-plate-stage__img"
-            src="drieice://assets/art/hero-engraving.jpg"
+            src="/assets/art/hero-engraving.jpg"
             alt="Albrecht Dürer, Melencolia I, 1514 engraving"
           >
         </div>
@@ -145,7 +176,7 @@
         <div class="plate-frame">
           <img
             class="plate-frame__img"
-            src="drieice://assets/art/arch-plate.jpg"
+            src="/assets/art/arch-plate.jpg"
             alt="Giovanni Battista Piranesi architectural etching"
           >
         </div>
@@ -169,7 +200,7 @@
         <div class="plate-frame">
           <img
             class="plate-frame__img"
-            src="drieice://assets/art/systems-plate.jpg"
+            src="/assets/art/systems-plate.jpg"
             alt="Wenzel Jamnitzer geometric polyhedron copperplate engraving"
           >
         </div>
@@ -200,7 +231,7 @@
         <div class="plate-frame">
           <img
             class="plate-frame__img"
-            src="drieice://assets/art/astro-plate.jpg"
+            src="/assets/art/astro-plate.jpg"
             alt="Albrecht Dürer celestial hemisphere woodcut"
           >
         </div>
@@ -232,15 +263,15 @@
           <div class="action-matrix" aria-label="Quick browser actions">
             <button type="button" class="action-tile micro" id="action-shield">
               <span id="action-shield-label">TOGGLE SHIELD</span>
-              <span>⇧⌘S</span>
+              <span><span class="kbd-sym">⇧⌘</span>S</span>
             </button>
             <button type="button" class="action-tile micro" id="action-private">
               <span>PRIVATE TAB</span>
-              <span>⇧⌘N</span>
+              <span><span class="kbd-sym">⇧⌘</span>N</span>
             </button>
             <button type="button" class="action-tile micro" id="action-zen">
               <span>ZEN CHROME</span>
-              <span>⇧⌘B</span>
+              <span><span class="kbd-sym">⇧⌘</span>B</span>
             </button>
             <button type="button" class="action-tile micro" id="action-system">
               <span>SYSTEM DOSSIER</span>
@@ -261,6 +292,27 @@
   <script>
     (function () {
       "use strict";
+
+      var FALLBACK_ENGINES = [
+        { trigger: "google", aliases: ["g"], name: "Google" },
+        { trigger: "ddg", aliases: ["d", "duckduckgo"], name: "DuckDuckGo" },
+        { trigger: "kagi", aliases: [], name: "Kagi" },
+        { trigger: "perplexity", aliases: ["pplx"], name: "Perplexity" },
+        { trigger: "github", aliases: ["gh"], name: "GitHub" },
+        { trigger: "wiki", aliases: ["w", "wikipedia"], name: "Wikipedia" },
+        { trigger: "youtube", aliases: ["yt"], name: "YouTube" },
+        { trigger: "crates", aliases: ["rs"], name: "crates.io" },
+        { trigger: "docs", aliases: ["docsrs"], name: "docs.rs" },
+        { trigger: "mdn", aliases: [], name: "MDN Web Docs" },
+        { trigger: "arxiv", aliases: [], name: "arXiv" },
+        { trigger: "hn", aliases: [], name: "Hacker News" },
+        { trigger: "scholar", aliases: [], name: "Google Scholar" },
+        { trigger: "maps", aliases: [], name: "Google Maps" },
+        { trigger: "reddit", aliases: ["r"], name: "Reddit" },
+        { trigger: "x", aliases: ["twitter"], name: "X" }
+      ];
+
+      var activeEngines = FALLBACK_ENGINES.slice();
 
       function postNative(payload) {
         try {
@@ -303,6 +355,48 @@
         }
       }
 
+      function matchSearchEngine(rawInput) {
+        var trimmed = (rawInput || "").replace(/^\s+/, "");
+        if (trimmed.charAt(0) !== "@") return null;
+        var rest = trimmed.slice(1);
+        var spaceIdx = rest.search(/\s/);
+        var token = (spaceIdx === -1 ? rest : rest.slice(0, spaceIdx)).toLowerCase();
+        if (!token) return null;
+
+        for (var i = 0; i < activeEngines.length; i += 1) {
+          var eng = activeEngines[i];
+          if (!eng || !eng.trigger) continue;
+          if (String(eng.trigger).toLowerCase() === token) return eng;
+          var aliases = Array.isArray(eng.aliases) ? eng.aliases : [];
+          for (var j = 0; j < aliases.length; j += 1) {
+            if (String(aliases[j]).toLowerCase() === token) return eng;
+          }
+        }
+        return null;
+      }
+
+      function updateEngineIndicator(rawValue) {
+        var prefixEl = document.getElementById("command-prefix");
+        var matched = matchSearchEngine(rawValue);
+        if (prefixEl) {
+          if (matched) {
+            prefixEl.textContent = "[ @" + String(matched.trigger).toUpperCase() + " ]";
+            prefixEl.classList.add("command-form__prefix--engine");
+          } else {
+            prefixEl.textContent = "CMD /";
+            prefixEl.classList.remove("command-form__prefix--engine");
+          }
+        }
+
+        var chips = document.querySelectorAll(".bang-chip");
+        var matchedTrigger = matched ? String(matched.trigger).toLowerCase() : "";
+        for (var i = 0; i < chips.length; i += 1) {
+          var chip = chips[i];
+          var isMatch = matchedTrigger !== "" && chip.getAttribute("data-trigger") === matchedTrigger;
+          chip.classList.toggle("bang-chip--active", isMatch);
+        }
+      }
+
       function renderBookmarks(bookmarks) {
         var container = document.getElementById("bookmarks-list");
         if (!container) return;
@@ -312,7 +406,7 @@
         if (items.length === 0) {
           var empty = document.createElement("div");
           empty.className = "empty-ledger micro";
-          empty.textContent = "NO BOOKMARKS CONFIGURED IN TOML";
+          empty.textContent = "NO BOOKMARKS CONFIGURED IN CONFIG.JSON";
           container.appendChild(empty);
           return;
         }
@@ -415,6 +509,13 @@
           num.textContent = String(idx + 1).padStart(2, "0");
           top.appendChild(num);
 
+          if (tab.is_pinned) {
+            var pin = document.createElement("span");
+            pin.className = "micro tag-chip";
+            pin.textContent = "PIN";
+            top.appendChild(pin);
+          }
+
           if (tab.is_ephemeral) {
             var priv = document.createElement("span");
             priv.className = "micro tag-chip tag-chip--inverted";
@@ -486,6 +587,12 @@
           applyTheme(state.theme);
         }
 
+        if (Array.isArray(state.search_engines) && state.search_engines.length > 0) {
+          activeEngines = state.search_engines;
+          var cmdInput = document.getElementById("command-input");
+          if (cmdInput) updateEngineIndicator(cmdInput.value);
+        }
+
         var rssLabel = typeof state.rss_mb === "number" && isFinite(state.rss_mb)
           ? state.rss_mb.toFixed(1) + " MB"
           : "— MB";
@@ -535,7 +642,7 @@
       }
 
       function refreshState() {
-        return fetch("drieice://api/state.json", { cache: "no-store" })
+        return fetch("/api/state.json", { cache: "no-store" })
           .then(function (resp) {
             if (!resp.ok) throw new Error("state HTTP " + resp.status);
             return resp.json();
@@ -547,7 +654,7 @@
       }
 
       function loadManifest() {
-        fetch("drieice://assets/art/manifest.json", { cache: "force-cache" })
+        fetch("/assets/art/manifest.json", { cache: "force-cache" })
           .then(function (resp) {
             if (!resp.ok) throw new Error("manifest HTTP " + resp.status);
             return resp.json();
@@ -596,11 +703,29 @@
       var form = document.getElementById("command-form");
       var input = document.getElementById("command-input");
       if (form && input) {
+        input.addEventListener("input", function () {
+          updateEngineIndicator(input.value);
+        });
         form.addEventListener("submit", function (ev) {
           ev.preventDefault();
           var raw = input.value.trim();
           if (!raw) return;
           postNative({ action: "navigate", input: raw });
+        });
+      }
+
+      // Search Bang Quick Bar 1-click chips.
+      var bangChips = document.querySelectorAll(".bang-chip");
+      for (var b = 0; b < bangChips.length; b += 1) {
+        bangChips[b].addEventListener("click", function (ev) {
+          var prefix = ev.currentTarget.getAttribute("data-insert") || "";
+          if (!input) return;
+          var current = input.value.replace(/^\s*@\S+\s*/, "");
+          input.value = prefix + current;
+          updateEngineIndicator(input.value);
+          input.focus();
+          var end = input.value.length;
+          input.setSelectionRange(end, end);
         });
       }
 

@@ -25,6 +25,10 @@ pub enum Command {
     ToggleDevTools,
     ToggleTheme,
     OpenSystemLedger,
+    ToggleBookmark,
+    CopyCurrentUrl,
+    TogglePinTab,
+    GoHome,
     Escape,
 }
 
@@ -34,6 +38,10 @@ pub const PALETTE_COMMANDS: &[Command] = &[
     Command::ToggleShield,
     Command::ToggleTheme,
     Command::OpenSystemLedger,
+    Command::ToggleBookmark,
+    Command::CopyCurrentUrl,
+    Command::TogglePinTab,
+    Command::GoHome,
     Command::ToggleChrome,
     Command::NewPrivateTab,
     Command::ToggleDevTools,
@@ -69,6 +77,10 @@ impl Command {
             Self::ToggleDevTools => "Toggle Web Inspector",
             Self::ToggleTheme => "Toggle Parchment / Obsidian Theme",
             Self::OpenSystemLedger => "Open System Ledger",
+            Self::ToggleBookmark => "Bookmark / Unbookmark Page",
+            Self::CopyCurrentUrl => "Copy Current URL",
+            Self::TogglePinTab => "Pin / Unpin Active Tab",
+            Self::GoHome => "Open Home Folio",
             Self::Escape => "Dismiss",
         }
     }
@@ -99,6 +111,10 @@ impl Command {
             Self::ToggleDevTools => "⌥⌘I",
             Self::ToggleTheme => "⇧⌘D",
             Self::OpenSystemLedger => "⇧⌘Y",
+            Self::ToggleBookmark => "⌘D",
+            Self::CopyCurrentUrl => "⇧⌘C",
+            Self::TogglePinTab => "⇧⌘P",
+            Self::GoHome => "⇧⌘H",
             Self::Escape => "⎋",
         }
     }
@@ -113,10 +129,22 @@ mod tests {
         assert!(!PALETTE_COMMANDS.is_empty());
         assert!(PALETTE_COMMANDS.contains(&Command::ToggleTheme));
         assert!(PALETTE_COMMANDS.contains(&Command::OpenSystemLedger));
+        assert!(PALETTE_COMMANDS.contains(&Command::ToggleBookmark));
+        assert!(PALETTE_COMMANDS.contains(&Command::CopyCurrentUrl));
+        assert!(PALETTE_COMMANDS.contains(&Command::TogglePinTab));
+        assert!(PALETTE_COMMANDS.contains(&Command::GoHome));
         assert_eq!(Command::ToggleTheme.label(), "Toggle Parchment / Obsidian Theme");
         assert_eq!(Command::ToggleTheme.shortcut_hint(), "⇧⌘D");
         assert_eq!(Command::OpenSystemLedger.label(), "Open System Ledger");
         assert_eq!(Command::OpenSystemLedger.shortcut_hint(), "⇧⌘Y");
+        assert_eq!(Command::ToggleBookmark.label(), "Bookmark / Unbookmark Page");
+        assert_eq!(Command::ToggleBookmark.shortcut_hint(), "⌘D");
+        assert_eq!(Command::CopyCurrentUrl.label(), "Copy Current URL");
+        assert_eq!(Command::CopyCurrentUrl.shortcut_hint(), "⇧⌘C");
+        assert_eq!(Command::TogglePinTab.label(), "Pin / Unpin Active Tab");
+        assert_eq!(Command::TogglePinTab.shortcut_hint(), "⇧⌘P");
+        assert_eq!(Command::GoHome.label(), "Open Home Folio");
+        assert_eq!(Command::GoHome.shortcut_hint(), "⇧⌘H");
         for &cmd in PALETTE_COMMANDS {
             assert!(!cmd.label().is_empty());
             assert!(!cmd.shortcut_hint().is_empty());

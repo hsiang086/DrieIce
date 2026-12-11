@@ -49,39 +49,31 @@ define_class!(
                 return;
             };
 
-            let host = url
-                .host()
-                .map(|h| h.to_string().to_ascii_lowercase())
-                .unwrap_or_default();
+            let host = url.host().map(|h| h.to_string()).unwrap_or_default();
             let raw_path = url.path().map(|p| p.to_string()).unwrap_or_default();
 
-            let (status_code, mime_type, cache_control, body) = match (host.as_str(), raw_path.as_str()) {
-                ("newtab", "" | "/") => self.read_public_file("newtab.html", "no-cache"),
-                ("system", "" | "/") => self.read_public_file("system.html", "no-cache"),
-                ("api", "/state.json") => {
-                    let json = (self.ivars().state_provider)();
-                    (
-                        200,
-                        "application/json; charset=utf-8",
+            let (status_code, mime_type, cache_control, body) =
+                match route_drieice_request(&host, &raw_path) {
+                    DrieIceRoute::StaticFile {
+                        relative_path,
+                        cache_control,
+                    } => self.read_public_file(&relative_path, cache_control),
+                    DrieIceRoute::StateJson => {
+                        let json = (self.ivars().state_provider)();
+                        (
+                            200,
+                            "application/json; charset=utf-8",
+                            "no-store",
+                            json.into_bytes(),
+                        )
+                    }
+                    DrieIceRoute::NotFound => (
+                        404,
+                        "text/plain; charset=utf-8",
                         "no-store",
-                        json.into_bytes(),
-                    )
-                }
-                ("styles", path) => {
-                    let rel = format!("styles/{}", path.trim_start_matches('/'));
-                    self.read_public_file(&rel, "no-cache")
-                }
-                ("assets", path) => {
-                    let rel = format!("assets/{}", path.trim_start_matches('/'));
-                    self.read_public_file(&rel, "public, max-age=3600")
-                }
-                _ => (
-                    404,
-                    "text/plain; charset=utf-8",
-                    "no-store",
-                    b"404 Not Found".to_vec(),
-                ),
-            };
+                        b"404 Not Found".to_vec(),
+                    ),
+                };
 
             self.finish_task(
                 task_key,
@@ -262,6 +254,61 @@ impl DrieIceSchemeHandler {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DrieIceRoute {
+    StaticFile {
+        relative_path: String,
+        cache_control: &'static str,
+    },
+    StateJson,
+    NotFound,
+}
+
+/// Pure router mapping `(host, path)` for `drieice://` URLs.
+///
+/// Serves `/styles/*`, `/assets/*`, and `/api/state.json` same-origin under every internal
+/// page host (`newtab`, `system`, `app`) so WebKit `@font-face` and `fetch()` never trigger
+/// cross-origin custom-scheme blocks, while preserving legacy `styles`/`assets`/`api` hosts.
+fn route_drieice_request(host: &str, path: &str) -> DrieIceRoute {
+    let host_lower = host.to_ascii_lowercase();
+    match (host_lower.as_str(), path) {
+        ("newtab", "" | "/") | ("app", "/newtab" | "/newtab/") => DrieIceRoute::StaticFile {
+            relative_path: "newtab.html".to_string(),
+            cache_control: "no-cache",
+        },
+        ("system", "" | "/") | ("app", "/system" | "/system/") => DrieIceRoute::StaticFile {
+            relative_path: "system.html".to_string(),
+            cache_control: "no-cache",
+        },
+        ("api", "/state.json") | ("newtab" | "system" | "app", "/api/state.json") => {
+            DrieIceRoute::StateJson
+        }
+        ("styles", p) => DrieIceRoute::StaticFile {
+            relative_path: format!("styles/{}", p.trim_start_matches('/')),
+            cache_control: "no-cache",
+        },
+        ("newtab" | "system" | "app", p) if p.starts_with("/styles/") => {
+            let rest = p.strip_prefix("/styles/").unwrap_or_default();
+            DrieIceRoute::StaticFile {
+                relative_path: format!("styles/{rest}"),
+                cache_control: "no-cache",
+            }
+        }
+        ("assets", p) => DrieIceRoute::StaticFile {
+            relative_path: format!("assets/{}", p.trim_start_matches('/')),
+            cache_control: "public, max-age=3600",
+        },
+        ("newtab" | "system" | "app", p) if p.starts_with("/assets/") => {
+            let rest = p.strip_prefix("/assets/").unwrap_or_default();
+            DrieIceRoute::StaticFile {
+                relative_path: format!("assets/{rest}"),
+                cache_control: "public, max-age=3600",
+            }
+        }
+        _ => DrieIceRoute::NotFound,
+    }
+}
+
 /// Resolves the `public/` directory cleanly across bundled `.app` execution and `cargo run`:
 /// 1. `<exe_dir>/../Resources/public` (inside `DrieIce.app`)
 /// 2. `<cwd>/public`
@@ -384,5 +431,97 @@ mod tests {
         assert_eq!(mime_for_path(Path::new("hero.jpg")), "image/jpeg");
         assert_eq!(mime_for_path(Path::new("font.woff2")), "font/woff2");
         assert_eq!(mime_for_path(Path::new("font.ttf")), "font/ttf");
+    }
+
+    #[test]
+    fn routes_same_origin_and_legacy_drieice_urls() {
+        assert_eq!(
+            route_drieice_request("system", "/assets/fonts/JetBrainsMono-Regular.woff2"),
+            DrieIceRoute::StaticFile {
+                relative_path: "assets/fonts/JetBrainsMono-Regular.woff2".to_string(),
+                cache_control: "public, max-age=3600",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("newtab", "/styles/editorial.css"),
+            DrieIceRoute::StaticFile {
+                relative_path: "styles/editorial.css".to_string(),
+                cache_control: "no-cache",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("system", "/api/state.json"),
+            DrieIceRoute::StateJson
+        );
+        assert_eq!(
+            route_drieice_request("newtab", "/api/state.json"),
+            DrieIceRoute::StateJson
+        );
+        assert_eq!(
+            route_drieice_request("app", "/api/state.json"),
+            DrieIceRoute::StateJson
+        );
+        assert_eq!(
+            route_drieice_request("api", "/state.json"),
+            DrieIceRoute::StateJson
+        );
+        assert_eq!(
+            route_drieice_request("app", "/newtab"),
+            DrieIceRoute::StaticFile {
+                relative_path: "newtab.html".to_string(),
+                cache_control: "no-cache",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("app", "/system/"),
+            DrieIceRoute::StaticFile {
+                relative_path: "system.html".to_string(),
+                cache_control: "no-cache",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("assets", "/art/hero-engraving.jpg"),
+            DrieIceRoute::StaticFile {
+                relative_path: "assets/art/hero-engraving.jpg".to_string(),
+                cache_control: "public, max-age=3600",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("styles", "/editorial.css"),
+            DrieIceRoute::StaticFile {
+                relative_path: "styles/editorial.css".to_string(),
+                cache_control: "no-cache",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("system", "/unknown"),
+            DrieIceRoute::NotFound
+        );
+    }
+
+    #[test]
+    fn rejects_same_origin_route_traversal_attempts() {
+        let public_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("public");
+        match route_drieice_request("system", "/assets/../../Cargo.toml") {
+            DrieIceRoute::StaticFile { relative_path, .. } => {
+                assert!(
+                    resolve_safe_asset_path(&public_dir, &relative_path).is_none(),
+                    "path traversal must be rejected: {relative_path}"
+                );
+            }
+            DrieIceRoute::NotFound => {}
+            DrieIceRoute::StateJson => panic!("traversal must not route to state json"),
+        }
+
+        match route_drieice_request("newtab", "/styles/../../Cargo.toml") {
+            DrieIceRoute::StaticFile { relative_path, .. } => {
+                assert!(
+                    resolve_safe_asset_path(&public_dir, &relative_path).is_none(),
+                    "path traversal must be rejected: {relative_path}"
+                );
+            }
+            DrieIceRoute::NotFound => {}
+            DrieIceRoute::StateJson => panic!("traversal must not route to state json"),
+        }
     }
 }

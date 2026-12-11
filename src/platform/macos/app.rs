@@ -1,12 +1,13 @@
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{define_class, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{define_class, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEventModifierFlags,
-    NSMenu, NSMenuItem,
+    NSImage, NSMenu, NSMenuItem,
 };
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSString};
 
@@ -177,6 +178,26 @@ define_class!(
             self.dispatch(Command::OpenSystemLedger);
         }
 
+        #[unsafe(method(cmdToggleBookmark:))]
+        fn cmd_toggle_bookmark(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::ToggleBookmark);
+        }
+
+        #[unsafe(method(cmdCopyCurrentUrl:))]
+        fn cmd_copy_current_url(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::CopyCurrentUrl);
+        }
+
+        #[unsafe(method(cmdTogglePinTab:))]
+        fn cmd_toggle_pin_tab(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::TogglePinTab);
+        }
+
+        #[unsafe(method(cmdGoHome:))]
+        fn cmd_go_home(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::GoHome);
+        }
+
         #[unsafe(method(cmdSwitchTab1:))]
         fn cmd_switch_tab_1(&self, _sender: Option<&AnyObject>) {
             self.dispatch(Command::SwitchToTab(0));
@@ -247,12 +268,42 @@ pub fn run(config: BrowserConfig) {
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
 
+    if let Some(icon) = load_app_icon() {
+        unsafe {
+            app.setApplicationIconImage(Some(&icon));
+        }
+    }
+
     let delegate = AppDelegate::new(mtm, config);
     let menu_bar = build_menu_bar(mtm, &delegate);
     app.setMainMenu(Some(&menu_bar));
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 
     app.run();
+}
+
+fn load_app_icon() -> Option<Retained<NSImage>> {
+    let mut candidates: Vec<PathBuf> = Vec::with_capacity(3);
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(macos_dir) = exe.parent() {
+            candidates.push(macos_dir.join("../Resources/AppIcon.icns"));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("assets/AppIcon.icns"));
+    }
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/AppIcon.icns"));
+
+    for path in candidates {
+        if path.is_file() {
+            let path_str = path.to_string_lossy();
+            let ns_path = NSString::from_str(&path_str);
+            if let Some(img) = NSImage::initWithContentsOfFile(NSImage::alloc(), &ns_path) {
+                return Some(img);
+            }
+        }
+    }
+    None
 }
 
 fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSMenu> {
@@ -325,6 +376,15 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
         cmd,
         target,
     );
+    add_action_item(
+        mtm,
+        &file_menu,
+        "Bookmark Page",
+        sel!(cmdToggleBookmark:),
+        "d",
+        cmd,
+        target,
+    );
     file_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_action_item(mtm, &file_menu, "Close Tab", sel!(cmdCloseTab:), "w", cmd, target);
     add_action_item(
@@ -348,6 +408,15 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
     add_responder_item(mtm, &edit_menu, "Paste", sel!(paste:), "v", cmd);
     add_responder_item(mtm, &edit_menu, "Select All", sel!(selectAll:), "a", cmd);
     edit_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    add_action_item(
+        mtm,
+        &edit_menu,
+        "Copy Current URL",
+        sel!(cmdCopyCurrentUrl:),
+        "c",
+        cmd_shift,
+        target,
+    );
     add_action_item(
         mtm,
         &edit_menu,
@@ -428,6 +497,16 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
     let history_menu = new_submenu(mtm, "History");
     add_action_item(mtm, &history_menu, "Back", sel!(cmdBack:), "[", cmd, target);
     add_action_item(mtm, &history_menu, "Forward", sel!(cmdForward:), "]", cmd, target);
+    history_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    add_action_item(
+        mtm,
+        &history_menu,
+        "Home Folio",
+        sel!(cmdGoHome:),
+        "h",
+        cmd_shift,
+        target,
+    );
     attach_submenu(mtm, &main_menu, "History", &history_menu);
 
     // 6. Tabs menu
@@ -451,6 +530,15 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
         target,
     );
     tabs_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    add_action_item(
+        mtm,
+        &tabs_menu,
+        "Pin / Unpin Tab",
+        sel!(cmdTogglePinTab:),
+        "p",
+        cmd_shift,
+        target,
+    );
     add_action_item(
         mtm,
         &tabs_menu,
