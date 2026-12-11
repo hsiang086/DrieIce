@@ -134,11 +134,11 @@
         <table class="swiss-table">
           <thead>
             <tr>
-              <th class="micro" style="width:84px;">NO.</th>
-              <th class="micro" style="width:124px;">LIFECYCLE</th>
+              <th class="micro" style="width:78px;">NO.</th>
+              <th class="micro" style="width:112px;">LIFECYCLE</th>
               <th class="micro">TITLE &amp; DESTINATION</th>
-              <th class="micro" style="width:190px;">ATTRIBUTES</th>
-              <th class="micro" style="width:300px;">OPERATIONS</th>
+              <th class="micro" style="width:165px;">ATTRIBUTES</th>
+              <th class="micro" style="width:260px;">OPERATIONS</th>
             </tr>
           </thead>
           <tbody id="sys-tab-tbody">
@@ -420,11 +420,11 @@
         <table class="swiss-table">
           <thead>
             <tr>
-              <th class="micro" style="width:140px;">TRIGGER</th>
-              <th class="micro" style="width:180px;">ALIASES</th>
-              <th class="micro" style="width:180px;">ENGINE</th>
+              <th class="micro">TRIGGER</th>
+              <th class="micro">ALIASES</th>
+              <th class="micro">ENGINE</th>
               <th class="micro">QUERY TEMPLATE</th>
-              <th class="micro" style="width:110px;">LAUNCH</th>
+              <th class="micro">LAUNCH</th>
             </tr>
           </thead>
           <tbody id="sys-bangs-tbody"></tbody>
@@ -432,7 +432,7 @@
       </div>
 
       <div class="dossier-note micro">
-        TYPE <code>@TRIGGER QUERY</code> IN THE ADDRESS BAR, QUICK SWITCHER (<code>⌘K</code>), OR NEW TAB COMMAND BAR ·
+        TYPE <code>@TRIGGER QUERY</code> IN THE ADDRESS BAR, QUICK SWITCHER (<code><span class="kbd-sym">⌘</span>K</code>), OR NEW TAB COMMAND BAR ·
         EMPTY QUERY OPENS ENGINE HOME · CUSTOMIZE IN <code>~/.config/drieice/config.json</code> (<code>search_engines</code>)
       </div>
     </section>
@@ -730,10 +730,16 @@
         var activeCount = 0;
         var warmCount = 0;
         var suspendedCount = 0;
+        var suspendableCount = 0;
         tabs.forEach(function (t) {
-          if (t.lifecycle === "active") activeCount += 1;
-          else if (t.lifecycle === "warm") warmCount += 1;
-          else suspendedCount += 1;
+          if (t.lifecycle === "active") {
+            activeCount += 1;
+          } else if (t.lifecycle === "warm") {
+            warmCount += 1;
+            if (!t.is_pinned) suspendableCount += 1;
+          } else {
+            suspendedCount += 1;
+          }
         });
 
         var total = Math.max(1, tabs.length);
@@ -744,9 +750,16 @@
         if (dWarm) dWarm.style.width = ((warmCount / total) * 100).toFixed(1) + "%";
         if (dSusp) dSusp.style.width = ((suspendedCount / total) * 100).toFixed(1) + "%";
 
-        var liveWarm = activeCount + warmCount;
         var ratioEl = document.getElementById("gauge-pool-ratio");
-        if (ratioEl) ratioEl.textContent = liveWarm + " / " + warmCap + " WARM CAP";
+        if (ratioEl) ratioEl.textContent = warmCount + " / " + warmCap + " WARM CAP";
+
+        var suspendAllBtn = document.getElementById("sys-suspend-inactive");
+        if (suspendAllBtn) {
+          suspendAllBtn.disabled = suspendableCount === 0;
+          suspendAllBtn.title = suspendableCount === 0
+            ? "No unpinned background tabs to suspend"
+            : "Suspend " + suspendableCount + " inactive background tab(s)";
+        }
 
         var lAct = document.getElementById("legend-active");
         var lWarm = document.getElementById("legend-warm");
@@ -775,6 +788,8 @@
         if (telShield) telShield.textContent = shieldOn ? "SHIELD: ON" : "SHIELD: OFF";
         var dot = document.getElementById("sys-shield-dot");
         if (dot) dot.classList.toggle("telemetry-dot--muted", !shieldOn);
+        var shieldBtn = document.getElementById("sys-toggle-shield");
+        if (shieldBtn) shieldBtn.textContent = shieldOn ? "[ SHIELD: ON ]" : "[ SHIELD: OFF ]";
 
         renderTabTable(tabs);
         renderSearchBangs(state.search_engines);

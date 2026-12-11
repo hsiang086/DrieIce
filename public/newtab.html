@@ -461,16 +461,30 @@
         container.textContent = "";
 
         var list = Array.isArray(tabs) ? tabs : [];
-        var warmCount = 0;
+        var liveCount = 0;
         var suspendedCount = 0;
+        var suspendableCount = 0;
 
         list.forEach(function (t) {
-          if (t.lifecycle === "suspended") suspendedCount += 1;
-          else warmCount += 1;
+          if (t.lifecycle === "suspended") {
+            suspendedCount += 1;
+          } else {
+            liveCount += 1;
+            if (t.lifecycle === "warm" && !t.is_pinned) {
+              suspendableCount += 1;
+            }
+          }
         });
 
         if (summary) {
-          summary.textContent = warmCount + " WARM · " + suspendedCount + " SUSPENDED";
+          summary.textContent = liveCount + " LIVE · " + suspendedCount + " SUSPENDED";
+        }
+        var suspendAllBtn = document.getElementById("btn-suspend-inactive");
+        if (suspendAllBtn) {
+          suspendAllBtn.disabled = suspendableCount === 0;
+          suspendAllBtn.title = suspendableCount === 0
+            ? "No unpinned background tabs to suspend"
+            : "Suspend " + suspendableCount + " inactive background tab(s)";
         }
         if (heroCount) {
           heroCount.textContent = list.length + (list.length === 1 ? " TAB IN FOLIO" : " TABS IN FOLIO");
@@ -578,6 +592,25 @@
           row.appendChild(controls);
           container.appendChild(row);
         });
+
+        if (list.length > 7) {
+          var remaining = list.length - 7;
+          var moreBtn = document.createElement("button");
+          moreBtn.type = "button";
+          moreBtn.className = "ledger-more-btn micro";
+          var moreLabel = document.createElement("span");
+          moreLabel.textContent = "+ " + remaining + (remaining === 1 ? " MORE TAB IN SYSTEM DOSSIER" : " MORE TABS IN SYSTEM DOSSIER");
+          var moreArrow = document.createElement("span");
+          moreArrow.textContent = "↗";
+          moreBtn.appendChild(moreLabel);
+          moreBtn.appendChild(moreArrow);
+          moreBtn.addEventListener("click", function () {
+            if (!postNative({ action: "open_system" })) {
+              window.location.href = "drieice://system";
+            }
+          });
+          container.appendChild(moreBtn);
+        }
       }
 
       function renderState(state) {
@@ -706,10 +739,29 @@
         input.addEventListener("input", function () {
           updateEngineIndicator(input.value);
         });
+        input.addEventListener("keydown", function (ev) {
+          if (ev.key === "Escape") {
+            ev.preventDefault();
+            if (input.value.length > 0) {
+              input.value = "";
+              updateEngineIndicator("");
+            } else {
+              input.blur();
+            }
+          }
+        });
         form.addEventListener("submit", function (ev) {
           ev.preventDefault();
           var raw = input.value.trim();
-          if (!raw) return;
+          if (!raw) {
+            input.value = "";
+            updateEngineIndicator("");
+            input.focus();
+            form.classList.remove("command-form--invalid");
+            void form.offsetWidth;
+            form.classList.add("command-form--invalid");
+            return;
+          }
           postNative({ action: "navigate", input: raw });
         });
       }
@@ -720,7 +772,9 @@
         bangChips[b].addEventListener("click", function (ev) {
           var prefix = ev.currentTarget.getAttribute("data-insert") || "";
           if (!input) return;
-          var current = input.value.replace(/^\s*@\S+\s*/, "");
+          var current = matchSearchEngine(input.value) || /^\s*@[a-z0-9_-]+(?:\s+|$)/i.test(input.value)
+            ? input.value.replace(/^\s*@[a-z0-9_-]+\s*/i, "")
+            : input.value.replace(/^\s+/, "");
           input.value = prefix + current;
           updateEngineIndicator(input.value);
           input.focus();
@@ -785,9 +839,16 @@
         });
       }
 
-      // Quick slash-to-focus when not already typing in input.
+      // Quick slash-to-focus when not already typing in an editable element.
       document.addEventListener("keydown", function (ev) {
-        if (ev.key === "/" && document.activeElement !== input && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+        var active = document.activeElement;
+        var isEditable = active && (
+          active.tagName === "INPUT" ||
+          active.tagName === "TEXTAREA" ||
+          active.tagName === "SELECT" ||
+          active.isContentEditable
+        );
+        if (ev.key === "/" && !isEditable && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
           ev.preventDefault();
           if (input) input.focus();
         }

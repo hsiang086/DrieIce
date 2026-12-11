@@ -20,7 +20,7 @@ pub fn match_search_engine<'a>(
 ) -> Option<EngineMatch<'a>> {
     let trimmed = input.trim_start();
     let rest = trimmed.strip_prefix('@')?;
-    let (token, query) = match rest.find(|c: char| c.is_ascii_whitespace()) {
+    let (token, query) = match rest.find(char::is_whitespace) {
         Some(idx) => (&rest[..idx], rest[idx..].trim()),
         None => (rest, ""),
     };
@@ -49,7 +49,10 @@ pub fn resolve_input_with_engines(
     if let Some(matched) = match_search_engine(input, engines) {
         let q = matched.query.trim();
         if q.is_empty() {
-            return matched.engine.home_url.clone();
+            if !matched.engine.home_url.trim().is_empty() {
+                return matched.engine.home_url.clone();
+            }
+            return resolve_input(input, default_search_template);
         }
         return build_search_url(q, &matched.engine.url_template);
     }
@@ -141,11 +144,7 @@ pub fn resolve_input(input: &str, search_template: &str) -> String {
 ///   and a trailing `/` on root URLs with no query or fragment.
 pub fn display_url(url: &str) -> String {
     let trimmed = url.trim();
-    if trimmed.is_empty()
-        || trimmed.eq_ignore_ascii_case("about:blank")
-        || trimmed.eq_ignore_ascii_case("drieice://newtab")
-        || trimmed.eq_ignore_ascii_case("drieice://newtab/")
-    {
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("about:blank") {
         return String::new();
     }
 
@@ -154,6 +153,14 @@ pub fn display_url(url: &str) -> String {
     };
 
     let scheme = parsed.scheme();
+    if scheme.eq_ignore_ascii_case("drieice")
+        && parsed
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case("newtab"))
+        && (parsed.path().is_empty() || parsed.path() == "/")
+    {
+        return String::new();
+    }
     if scheme != "http" && scheme != "https" {
         return trimmed.to_string();
     }
@@ -389,7 +396,11 @@ mod tests {
         assert_eq!(display_url("drieice://newtab"), "");
         assert_eq!(display_url("drieice://newtab/"), "");
         assert_eq!(display_url("DRIEICE://NEWTAB/"), "");
+        assert_eq!(display_url("drieice://newtab?foo=1"), "");
+        assert_eq!(display_url("drieice://newtab#top"), "");
+        assert_eq!(display_url("drieice://newtab/?a=b#top"), "");
         assert_eq!(display_url("drieice://system"), "drieice://system");
+        assert_eq!(display_url("drieice://system#concordance"), "drieice://system#concordance");
         assert_eq!(display_url("https://www.example.com/"), "example.com");
         assert_eq!(display_url("https://example.com/"), "example.com");
         assert_eq!(display_url("https://www.com/"), "www.com");
@@ -455,6 +466,25 @@ mod tests {
         assert_eq!(
             resolve_input_with_engines("alice@example.com", DDG, &engines),
             "https://duckduckgo.com/?q=alice%40example.com"
+        );
+
+        // Trailing spaces, tabs, newlines, Unicode NBSP (macOS Option+Space), and multi-space queries.
+        assert_eq!(
+            resolve_input_with_engines("@google   ", DDG, &engines),
+            "https://www.google.com/"
+        );
+        assert_eq!(
+            resolve_input_with_engines("@g\t\n", DDG, &engines),
+            "https://www.google.com/"
+        );
+        assert_eq!(
+            resolve_input_with_engines("@g\u{00A0}rust   async", DDG, &engines),
+            "https://www.google.com/search?q=rust%20%20%20async"
+        );
+        // Special characters & percent-encoding: +, &, #, %, Unicode.
+        assert_eq!(
+            resolve_input_with_engines("@gh c++ & #1 100% café", DDG, &engines),
+            "https://github.com/search?q=c%2B%2B%20%26%20%231%20100%25%20caf%C3%A9"
         );
     }
 }

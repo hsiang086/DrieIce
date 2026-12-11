@@ -280,14 +280,14 @@ fn route_drieice_request(host: &str, path: &str) -> DrieIceRoute {
             relative_path: "system.html".to_string(),
             cache_control: "no-cache",
         },
-        ("api", "/state.json") | ("newtab" | "system" | "app", "/api/state.json") => {
+        ("api", "/state.json") | ("newtab" | "system" | "app" | "error", "/api/state.json") => {
             DrieIceRoute::StateJson
         }
         ("styles", p) => DrieIceRoute::StaticFile {
             relative_path: format!("styles/{}", p.trim_start_matches('/')),
             cache_control: "no-cache",
         },
-        ("newtab" | "system" | "app", p) if p.starts_with("/styles/") => {
+        ("newtab" | "system" | "app" | "error", p) if p.starts_with("/styles/") => {
             let rest = p.strip_prefix("/styles/").unwrap_or_default();
             DrieIceRoute::StaticFile {
                 relative_path: format!("styles/{rest}"),
@@ -298,7 +298,7 @@ fn route_drieice_request(host: &str, path: &str) -> DrieIceRoute {
             relative_path: format!("assets/{}", p.trim_start_matches('/')),
             cache_control: "public, max-age=3600",
         },
-        ("newtab" | "system" | "app", p) if p.starts_with("/assets/") => {
+        ("newtab" | "system" | "app" | "error", p) if p.starts_with("/assets/") => {
             let rest = p.strip_prefix("/assets/").unwrap_or_default();
             DrieIceRoute::StaticFile {
                 relative_path: format!("assets/{rest}"),
@@ -492,6 +492,17 @@ mod tests {
                 relative_path: "styles/editorial.css".to_string(),
                 cache_control: "no-cache",
             }
+        );
+        assert_eq!(
+            route_drieice_request("error", "/assets/art/astro-plate.jpg"),
+            DrieIceRoute::StaticFile {
+                relative_path: "assets/art/astro-plate.jpg".to_string(),
+                cache_control: "public, max-age=3600",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("error", "/api/state.json"),
+            DrieIceRoute::StateJson
         );
         assert_eq!(
             route_drieice_request("system", "/unknown"),

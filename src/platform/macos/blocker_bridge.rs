@@ -5,7 +5,7 @@ use std::rc::Rc;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
-use objc2_foundation::{NSError, NSString, NSURL};
+use objc2_foundation::{NSArray, NSError, NSString, NSURL};
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore};
 
 use crate::core::blocker::CompiledRuleBundle;
@@ -77,6 +77,7 @@ pub fn load_or_compile_rules(
                 // SAFETY: WebKit passes a valid borrowed `WKContentRuleList*` on the main thread;
                 // `Retained::retain` increments its retain count so Rust owns a strong reference.
                 if let Some(rule_list) = unsafe { Retained::retain(rule_list_ptr) } {
+                    prune_stale_rules(&store_for_compile, &identifier);
                     deliver_once(&cb_for_lookup, Ok(rule_list));
                     return;
                 }
@@ -84,6 +85,8 @@ pub fn load_or_compile_rules(
 
             // Cache miss: compile JSON into WebKit's native DFA bytecode and persist it.
             let cb_for_compile = Rc::clone(&cb_for_lookup);
+            let store_for_prune = store_for_compile.clone();
+            let current_id = identifier.clone();
             let ns_id = NSString::from_str(&identifier);
             let ns_json = NSString::from_str(&json);
 
@@ -92,6 +95,7 @@ pub fn load_or_compile_rules(
                     if !compiled_ptr.is_null() {
                         // SAFETY: WebKit passes a valid borrowed `WKContentRuleList*` on the main thread.
                         if let Some(rule_list) = unsafe { Retained::retain(compiled_ptr) } {
+                            prune_stale_rules(&store_for_prune, &current_id);
                             deliver_once(&cb_for_compile, Ok(rule_list));
                             return;
                         }
@@ -127,5 +131,39 @@ pub fn load_or_compile_rules(
             Some(&ns_identifier),
             Some(&lookup_block),
         );
+    }
+}
+
+/// Removes obsolete `drieice-rules-*` bytecode entries left over from previous custom blocklist hashes.
+fn prune_stale_rules(store: &Retained<WKContentRuleListStore>, active_identifier: &str) {
+    let store_for_remove = store.clone();
+    let active_id = active_identifier.to_string();
+
+    let list_block = RcBlock::new(move |ids_ptr: *mut NSArray<NSString>| {
+        if ids_ptr.is_null() {
+            return;
+        }
+        // SAFETY: WebKit passes a valid borrowed `NSArray<NSString>*` on the main thread.
+        let ids = unsafe { &*ids_ptr };
+        let count = ids.count();
+        for idx in 0..count {
+            let id = ids.objectAtIndex(idx);
+            let id_str = id.to_string();
+            if id_str.starts_with("drieice-rules-") && id_str != active_id {
+                let noop = RcBlock::new(|_err: *mut NSError| {});
+                // SAFETY: Main-thread removal of stale rule list entry.
+                unsafe {
+                    store_for_remove.removeContentRuleListForIdentifier_completionHandler(
+                        Some(&id),
+                        Some(&noop),
+                    );
+                }
+            }
+        }
+    });
+
+    // SAFETY: Main-thread query of available content rule list identifiers.
+    unsafe {
+        store.getAvailableContentRuleListIdentifiers(Some(&list_block));
     }
 }

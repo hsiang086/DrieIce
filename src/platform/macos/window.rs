@@ -11,7 +11,7 @@ use objc2::{define_class, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearanceCustomization, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType,
     NSBox, NSBoxType, NSButton, NSColor, NSControl, NSControlTextEditingDelegate, NSEvent,
-    NSEventMask, NSEventModifierFlags, NSFocusRingType, NSLineBreakMode, NSPasteboard,
+    NSEventMask, NSEventModifierFlags, NSEventType, NSFocusRingType, NSLineBreakMode, NSPasteboard,
     NSPasteboardTypeString, NSTextAlignment, NSTextField, NSTextFieldDelegate, NSTextView,
     NSTitlePosition, NSTitlebarSeparatorStyle, NSView, NSWindow, NSWindowDelegate,
     NSWindowStyleMask, NSWindowTitleVisibility,
@@ -39,6 +39,7 @@ use crate::platform::macos::webview::{WebViewEvent, WebViewHost};
 const TOP_BAR_HEIGHT: f64 = 40.0;
 const TAB_STRIP_HEIGHT: f64 = 30.0;
 const TRAFFIC_LIGHT_INSET: f64 = 76.0;
+const FULLSCREEN_LEFT_INSET: f64 = 10.0;
 const PROGRESS_BAR_HEIGHT: f64 = 2.0;
 const SWEEP_INTERVAL_SECS: f64 = 15.0;
 const STATUS_TOAST_SECS: f64 = 2.8;
@@ -227,6 +228,31 @@ define_class!(
             if let Some(ctrl) = self.ivars().controller.upgrade() {
                 ctrl.layout_views();
                 ctrl.rebuild_tab_strip();
+                if ctrl.state.borrow().switcher_visible {
+                    ctrl.rebuild_switcher_rows();
+                }
+            }
+        }
+
+        #[unsafe(method(windowDidEnterFullScreen:))]
+        fn window_did_enter_full_screen(&self, _notification: &NSNotification) {
+            if let Some(ctrl) = self.ivars().controller.upgrade() {
+                ctrl.layout_views();
+                ctrl.rebuild_tab_strip();
+                if ctrl.state.borrow().switcher_visible {
+                    ctrl.rebuild_switcher_rows();
+                }
+            }
+        }
+
+        #[unsafe(method(windowDidExitFullScreen:))]
+        fn window_did_exit_full_screen(&self, _notification: &NSNotification) {
+            if let Some(ctrl) = self.ivars().controller.upgrade() {
+                ctrl.layout_views();
+                ctrl.rebuild_tab_strip();
+                if ctrl.state.borrow().switcher_visible {
+                    ctrl.rebuild_switcher_rows();
+                }
             }
         }
 
@@ -325,7 +351,7 @@ define_class!(
         #[unsafe(method(onHome:))]
         fn on_home(&self, _sender: Option<&AnyObject>) {
             if let Some(ctrl) = self.ivars().controller.upgrade() {
-                ctrl.navigate_active_tab(NEWTAB_URL);
+                ctrl.handle_command(Command::GoHome);
             }
         }
 
@@ -350,6 +376,20 @@ define_class!(
             }
         }
 
+        #[unsafe(method(onPrevTab:))]
+        fn on_prev_tab(&self, _sender: Option<&AnyObject>) {
+            if let Some(ctrl) = self.ivars().controller.upgrade() {
+                ctrl.handle_command(Command::PrevTab);
+            }
+        }
+
+        #[unsafe(method(onNextTab:))]
+        fn on_next_tab(&self, _sender: Option<&AnyObject>) {
+            if let Some(ctrl) = self.ivars().controller.upgrade() {
+                ctrl.handle_command(Command::NextTab);
+            }
+        }
+
         #[unsafe(method(onSelectTab:))]
         fn on_select_tab(&self, sender: Option<&AnyObject>) {
             let Some(ctrl) = self.ivars().controller.upgrade() else {
@@ -358,7 +398,7 @@ define_class!(
             if let Some(btn) = sender.and_then(|s| s.downcast_ref::<NSControl>()) {
                 let raw = btn.tag();
                 if raw > 0 {
-                    ctrl.activate_tab(TabId(raw as u64));
+                    ctrl.run_after_exiting_fullscreen(move |c| c.activate_tab(TabId(raw as u64)));
                 }
             }
         }
@@ -371,7 +411,7 @@ define_class!(
             if let Some(btn) = sender.and_then(|s| s.downcast_ref::<NSControl>()) {
                 let raw = btn.tag();
                 if raw > 0 {
-                    ctrl.close_tab(TabId(raw as u64));
+                    ctrl.run_after_exiting_fullscreen(move |c| c.close_tab(TabId(raw as u64)));
                 }
             }
         }
@@ -552,6 +592,31 @@ impl BrowserWindowController {
         }
     }
 
+    /// Runs `action` immediately if the active tab is not in HTML5 Element Fullscreen;
+    /// otherwise cleanly dismisses WebKit's fullscreen presentation first so switching,
+    /// opening, closing, or overlaying tabs never strands a black fullscreen backdrop.
+    fn run_after_exiting_fullscreen(self: &Rc<Self>, action: impl FnOnce(Rc<Self>) + 'static) {
+        if self.state.borrow().is_torn_down {
+            return;
+        }
+        if let Some(host) = self.active_live_host() {
+            let in_fullscreen = host.borrow().is_in_fullscreen();
+            if in_fullscreen {
+                let weak = Rc::downgrade(self);
+                host.borrow().exit_fullscreen_then(move || {
+                    if let Some(ctrl) = weak.upgrade() {
+                        if !ctrl.state.borrow().is_torn_down {
+                            ctrl.layout_views();
+                            action(ctrl);
+                        }
+                    }
+                });
+                return;
+            }
+        }
+        action(Rc::clone(self));
+    }
+
     /// Dispatches high-level keyboard/menu commands.
     pub fn handle_command(self: &Rc<Self>, cmd: Command) {
         if self.state.borrow().is_torn_down {
@@ -560,84 +625,104 @@ impl BrowserWindowController {
 
         match cmd {
             Command::FocusOmnibar => {
-                self.dismiss_switcher(false);
-                self.focus_omnibar();
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    ctrl.dismiss_switcher(false);
+                    ctrl.dismiss_find_bar_with_focus(false);
+                    ctrl.focus_omnibar();
+                });
             }
             Command::NewTab => {
-                self.dismiss_switcher(false);
-                let (homepage, ephemeral) = {
-                    let st = self.state.borrow();
-                    (st.config.homepage.clone(), st.config.ephemeral_by_default)
-                };
-                self.open_tab(&homepage, ephemeral, true);
-                self.focus_omnibar();
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    ctrl.dismiss_switcher(false);
+                    ctrl.dismiss_find_bar_with_focus(false);
+                    let (homepage, ephemeral) = {
+                        let st = ctrl.state.borrow();
+                        (st.config.homepage.clone(), st.config.ephemeral_by_default)
+                    };
+                    ctrl.open_tab(&homepage, ephemeral, true);
+                    ctrl.focus_omnibar();
+                });
             }
             Command::NewPrivateTab => {
-                self.dismiss_switcher(false);
-                let homepage = self.state.borrow().config.homepage.clone();
-                self.open_tab(&homepage, true, true);
-                self.focus_omnibar();
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    ctrl.dismiss_switcher(false);
+                    ctrl.dismiss_find_bar_with_focus(false);
+                    let homepage = ctrl.state.borrow().config.homepage.clone();
+                    ctrl.open_tab(&homepage, true, true);
+                    ctrl.focus_omnibar();
+                });
             }
             Command::CloseTab => {
-                let active_id = self.state.borrow().tab_manager.active_id();
-                if let Some(id) = active_id {
-                    self.close_tab(id);
-                }
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    let active_id = ctrl.state.borrow().tab_manager.active_id();
+                    if let Some(id) = active_id {
+                        ctrl.close_tab(id);
+                    }
+                });
             }
             Command::ReopenClosedTab => {
-                self.reopen_closed_tab();
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    ctrl.dismiss_switcher(false);
+                    ctrl.reopen_closed_tab();
+                });
             }
             Command::SwitchToTab(idx) => {
-                let target = {
-                    let st = self.state.borrow();
-                    if idx >= 8 {
-                        st.tab_manager.tabs().last().map(|t| t.id)
-                    } else {
-                        st.tab_manager.tabs().get(idx).map(|t| t.id)
+                self.run_after_exiting_fullscreen(move |ctrl| {
+                    let target = {
+                        let st = ctrl.state.borrow();
+                        if idx >= 8 {
+                            st.tab_manager.tabs().last().map(|t| t.id)
+                        } else {
+                            st.tab_manager.tabs().get(idx).map(|t| t.id)
+                        }
+                    };
+                    if let Some(id) = target {
+                        ctrl.activate_tab(id);
                     }
-                };
-                if let Some(id) = target {
-                    self.activate_tab(id);
-                }
+                });
             }
             Command::NextTab => {
-                let next_id = {
-                    let st = self.state.borrow();
-                    let len = st.tab_manager.len();
-                    if len <= 1 {
-                        None
-                    } else {
-                        let cur = st
-                            .tab_manager
-                            .active_id()
-                            .and_then(|id| st.tab_manager.index_of(id))
-                            .unwrap_or(0);
-                        st.tab_manager.tabs().get((cur + 1) % len).map(|t| t.id)
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    let next_id = {
+                        let st = ctrl.state.borrow();
+                        let len = st.tab_manager.len();
+                        if len <= 1 {
+                            None
+                        } else {
+                            let cur = st
+                                .tab_manager
+                                .active_id()
+                                .and_then(|id| st.tab_manager.index_of(id))
+                                .unwrap_or(0);
+                            st.tab_manager.tabs().get((cur + 1) % len).map(|t| t.id)
+                        }
+                    };
+                    if let Some(id) = next_id {
+                        ctrl.activate_tab(id);
                     }
-                };
-                if let Some(id) = next_id {
-                    self.activate_tab(id);
-                }
+                });
             }
             Command::PrevTab => {
-                let prev_id = {
-                    let st = self.state.borrow();
-                    let len = st.tab_manager.len();
-                    if len <= 1 {
-                        None
-                    } else {
-                        let cur = st
-                            .tab_manager
-                            .active_id()
-                            .and_then(|id| st.tab_manager.index_of(id))
-                            .unwrap_or(0);
-                        let prev_idx = (cur + len - 1) % len;
-                        st.tab_manager.tabs().get(prev_idx).map(|t| t.id)
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    let prev_id = {
+                        let st = ctrl.state.borrow();
+                        let len = st.tab_manager.len();
+                        if len <= 1 {
+                            None
+                        } else {
+                            let cur = st
+                                .tab_manager
+                                .active_id()
+                                .and_then(|id| st.tab_manager.index_of(id))
+                                .unwrap_or(0);
+                            let prev_idx = (cur + len - 1) % len;
+                            st.tab_manager.tabs().get(prev_idx).map(|t| t.id)
+                        }
+                    };
+                    if let Some(id) = prev_id {
+                        ctrl.activate_tab(id);
                     }
-                };
-                if let Some(id) = prev_id {
-                    self.activate_tab(id);
-                }
+                });
             }
             Command::Back => {
                 if let Some(host) = self.active_live_host() {
@@ -660,15 +745,20 @@ impl BrowserWindowController {
                 }
             }
             Command::FindInPage => {
-                self.dismiss_switcher(false);
-                self.show_find_bar();
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    ctrl.dismiss_switcher(false);
+                    ctrl.show_find_bar();
+                });
             }
             Command::QuickSwitcher => {
                 let visible = self.state.borrow().switcher_visible;
                 if visible {
                     self.dismiss_switcher(true);
                 } else {
-                    self.show_switcher();
+                    self.run_after_exiting_fullscreen(|ctrl| {
+                        ctrl.dismiss_find_bar_with_focus(false);
+                        ctrl.show_switcher();
+                    });
                 }
             }
             Command::ZoomIn => {
@@ -694,7 +784,9 @@ impl BrowserWindowController {
                 }
             }
             Command::SuspendInactiveTabs => {
-                self.suspend_all_inactive_tabs();
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    ctrl.suspend_all_inactive_tabs();
+                });
             }
             Command::ToggleShield => {
                 self.toggle_shield_for_active_tab();
@@ -729,23 +821,30 @@ impl BrowserWindowController {
                 });
             }
             Command::OpenSystemLedger => {
-                self.dismiss_switcher(false);
-                let existing = {
-                    let st = self.state.borrow();
-                    st.tab_manager
-                        .tabs()
-                        .iter()
-                        .find(|t| is_system_url(&t.url))
-                        .map(|t| t.id)
-                };
-                if let Some(id) = existing {
-                    self.activate_tab(id);
-                } else {
-                    let ephemeral = self.state.borrow().config.ephemeral_by_default;
-                    self.open_tab(SYSTEM_URL, ephemeral, true);
-                }
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    ctrl.dismiss_switcher(false);
+                    let existing = {
+                        let st = ctrl.state.borrow();
+                        st.tab_manager
+                            .tabs()
+                            .iter()
+                            .find(|t| is_system_url(&t.url))
+                            .map(|t| t.id)
+                    };
+                    if let Some(id) = existing {
+                        ctrl.activate_tab(id);
+                    } else {
+                        let ephemeral = ctrl.state.borrow().config.ephemeral_by_default;
+                        ctrl.open_tab(SYSTEM_URL, ephemeral, true);
+                    }
+                });
             }
             Command::ToggleBookmark => {
+                enum BookmarkAttempt {
+                    Updated(bool, BrowserConfig),
+                    InternalFolio,
+                    None,
+                }
                 let outcome = {
                     let mut st = self.state.borrow_mut();
                     let active = st
@@ -753,25 +852,34 @@ impl BrowserWindowController {
                         .active_tab()
                         .map(|t| (t.title.clone(), t.url.clone()));
                     match active {
-                        Some((title, url))
-                            if !url.trim().is_empty()
-                                && !url.eq_ignore_ascii_case("about:blank")
-                                && !is_newtab_url(&url) =>
+                        Some((_, url))
+                            if url.trim().is_empty()
+                                || url.eq_ignore_ascii_case("about:blank")
+                                || is_internal_url(&url) =>
                         {
-                            let added = st.config.toggle_bookmark(title, url);
-                            Some((added, st.config.clone()))
+                            BookmarkAttempt::InternalFolio
                         }
-                        _ => None,
+                        Some((title, url)) => {
+                            let added = st.config.toggle_bookmark(title, url);
+                            BookmarkAttempt::Updated(added, st.config.clone())
+                        }
+                        None => BookmarkAttempt::None,
                     }
                 };
-                if let Some((added, cfg)) = outcome {
-                    let _ = cfg.save();
-                    self.notify_internal_pages_state_changed();
-                    self.show_status_toast(if added {
-                        "BOOKMARKED".to_string()
-                    } else {
-                        "BOOKMARK REMOVED".to_string()
-                    });
+                match outcome {
+                    BookmarkAttempt::Updated(added, cfg) => {
+                        let _ = cfg.save();
+                        self.notify_internal_pages_state_changed();
+                        self.show_status_toast(if added {
+                            "BOOKMARKED".to_string()
+                        } else {
+                            "BOOKMARK REMOVED".to_string()
+                        });
+                    }
+                    BookmarkAttempt::InternalFolio => {
+                        self.show_status_toast("FOLIO NOT BOOKMARKED".to_string());
+                    }
+                    BookmarkAttempt::None => {}
                 }
             }
             Command::CopyCurrentUrl => {
@@ -808,8 +916,10 @@ impl BrowserWindowController {
                 }
             }
             Command::GoHome => {
-                self.dismiss_switcher(false);
-                self.navigate_active_tab(NEWTAB_URL);
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    ctrl.dismiss_switcher(false);
+                    ctrl.navigate_active_tab(NEWTAB_URL);
+                });
             }
             Command::Escape => {
                 self.handle_escape();
@@ -1132,6 +1242,22 @@ impl BrowserWindowController {
                 return event_ptr.as_ptr();
             };
 
+            // Dismiss Quick Switcher when clicking outside its frame.
+            if event.r#type() == NSEventType::LeftMouseDown {
+                if ctrl.state.borrow().switcher_visible {
+                    let pt = event.locationInWindow();
+                    let frame = ctrl.ui.switcher_container.frame();
+                    let inside = pt.x >= frame.origin.x
+                        && pt.x <= frame.origin.x + frame.size.width
+                        && pt.y >= frame.origin.y
+                        && pt.y <= frame.origin.y + frame.size.height;
+                    if !inside {
+                        ctrl.dismiss_switcher(false);
+                    }
+                }
+                return event_ptr.as_ptr();
+            }
+
             let mods = event.modifierFlags()
                 & (NSEventModifierFlags::Command
                     | NSEventModifierFlags::Control
@@ -1178,7 +1304,10 @@ impl BrowserWindowController {
         });
 
         let monitor = unsafe {
-            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block)
+            NSEvent::addLocalMonitorForEventsMatchingMask_handler(
+                NSEventMask::KeyDown | NSEventMask::LeftMouseDown,
+                &block,
+            )
         };
         self.state.borrow_mut().key_monitor = monitor;
     }
@@ -1690,6 +1819,12 @@ impl BrowserWindowController {
             WebViewEvent::InternalAction(payload) => {
                 self.handle_internal_action(&payload);
             }
+            WebViewEvent::FullscreenChanged(in_fullscreen) => {
+                if !in_fullscreen {
+                    self.layout_views();
+                    self.bring_overlays_to_front();
+                }
+            }
         }
     }
 
@@ -1717,12 +1852,12 @@ impl BrowserWindowController {
             }
             "switch_tab" => {
                 if let Some(id) = val.get("id").and_then(|v| v.as_u64()) {
-                    self.activate_tab(TabId(id));
+                    self.run_after_exiting_fullscreen(move |ctrl| ctrl.activate_tab(TabId(id)));
                 }
             }
             "close_tab" => {
                 if let Some(id) = val.get("id").and_then(|v| v.as_u64()) {
-                    self.close_tab(TabId(id));
+                    self.run_after_exiting_fullscreen(move |ctrl| ctrl.close_tab(TabId(id)));
                 }
             }
             "suspend_tab" => {
@@ -1825,13 +1960,36 @@ impl BrowserWindowController {
     }
 
     fn on_omnibar_begin_editing(&self) {
-        let theme = {
+        let (theme, full_url, was_editing) = {
             let mut st = self.state.borrow_mut();
+            let was = st.omnibar_editing;
             st.omnibar_editing = true;
-            st.config.theme
+            let url = st
+                .tab_manager
+                .active_tab()
+                .map(|t| {
+                    if t.url.eq_ignore_ascii_case("about:blank") || is_newtab_url(&t.url) {
+                        String::new()
+                    } else {
+                        t.url.clone()
+                    }
+                })
+                .unwrap_or_default();
+            (st.config.theme, url, was)
         };
         let p = EditorialPalette::for_theme(theme);
         self.apply_omnibar_border(&p, true);
+        if !was_editing && !full_url.is_empty() {
+            let current = self.ui.omnibar.stringValue().to_string();
+            if current != full_url {
+                self.ui
+                    .omnibar
+                    .setStringValue(&NSString::from_str(&full_url));
+                unsafe {
+                    self.ui.omnibar.selectText(None);
+                }
+            }
+        }
     }
 
     fn on_omnibar_text_changed(&self) {
@@ -1882,22 +2040,28 @@ impl BrowserWindowController {
             TAG_OMNIBAR => {
                 if cmd == sel!(insertNewline:) {
                     let raw = self.ui.omnibar.stringValue().to_string();
-                    let (resolved, active_id, theme) = {
+                    let theme = {
                         let st = self.state.borrow();
-                        let resolved = resolve_input_with_engines(
-                            &raw,
-                            &st.config.search_engine_template,
-                            &st.config.search_engines,
-                        );
-                        (resolved, st.tab_manager.active_id(), st.config.theme)
+                        st.config.theme
                     };
-                    if let (Some(id), Some(host)) = (active_id, self.active_live_host()) {
-                        self.state.borrow_mut().tab_manager.update_metadata(
-                            id,
-                            None,
-                            Some(resolved.clone()),
-                        );
-                        host.borrow().load_url(&resolved);
+                    if !raw.trim().is_empty() {
+                        let (resolved, active_id) = {
+                            let st = self.state.borrow();
+                            let resolved = resolve_input_with_engines(
+                                &raw,
+                                &st.config.search_engine_template,
+                                &st.config.search_engines,
+                            );
+                            (resolved, st.tab_manager.active_id())
+                        };
+                        if let (Some(id), Some(host)) = (active_id, self.active_live_host()) {
+                            self.state.borrow_mut().tab_manager.update_metadata(
+                                id,
+                                None,
+                                Some(resolved.clone()),
+                            );
+                            host.borrow().load_url(&resolved);
+                        }
                     }
                     {
                         let mut st = self.state.borrow_mut();
@@ -1987,6 +2151,10 @@ impl BrowserWindowController {
     }
 
     fn dismiss_find_bar(&self) {
+        self.dismiss_find_bar_with_focus(true);
+    }
+
+    fn dismiss_find_bar_with_focus(&self, refocus_web: bool) {
         let was_visible = {
             let mut st = self.state.borrow_mut();
             let was = st.find_visible;
@@ -1998,7 +2166,9 @@ impl BrowserWindowController {
             if let Some(host) = self.active_live_host() {
                 host.borrow().clear_find();
             }
-            self.focus_active_webview();
+            if refocus_web {
+                self.focus_active_webview();
+            }
         }
     }
 
@@ -2169,7 +2339,9 @@ impl BrowserWindowController {
         let p = EditorialPalette::for_theme(theme);
         let row_count = items.len();
         let list_h = (row_count as f64) * SWITCHER_ROW_HEIGHT;
-        let list_w = self.ui.switcher_list.bounds().size.width.max(SWITCHER_WIDTH);
+        let root_w = self.ui.root_view.bounds().size.width;
+        let card_w = SWITCHER_WIDTH.min((root_w - 32.0).max(340.0));
+        let list_w = (card_w - 2.0).max(338.0);
         let mut new_views = Vec::with_capacity(row_count);
 
         let title_font = sans_regular(12.5);
@@ -2341,11 +2513,13 @@ impl BrowserWindowController {
                 let mut st = self.state.borrow_mut();
                 st.zen_omnibar_temp = false;
                 st.omnibar_editing = false;
+                st.omnibar_engine_badge = None;
             }
             let p = EditorialPalette::for_theme(theme);
             self.apply_omnibar_border(&p, false);
             self.layout_views();
             self.sync_omnibar_text();
+            self.update_status_pill();
             self.focus_active_webview();
         }
     }
@@ -2555,12 +2729,43 @@ impl BrowserWindowController {
 
         let p = EditorialPalette::for_theme(theme);
         let plus_w = 38.0;
-        let available_w = (strip_w - plus_w).max(80.0);
-        let tab_count = tabs.len() as f64;
-        let tab_w = (available_w / tab_count).clamp(96.0, 240.0);
+        let overflow_btn_w = 24.0;
+        let min_tab_w = 88.0;
+        let max_tab_w = 240.0;
+
+        let total_tabs = tabs.len();
+        let active_idx = active_id
+            .and_then(|aid| tabs.iter().position(|t| t.id == aid))
+            .unwrap_or(0);
+
+        // Compute visible tab slice anchored around `active_idx` so active tab is ALWAYS visible.
+        let full_avail = (strip_w - plus_w).max(min_tab_w);
+        let (start_idx, end_idx, show_left_more, show_right_more, tab_w) =
+            if (total_tabs as f64) * min_tab_w <= full_avail {
+                let w = (full_avail / (total_tabs as f64)).clamp(min_tab_w, max_tab_w);
+                (0, total_tabs, false, false, w)
+            } else {
+                let avail_with_nav = (strip_w - plus_w - overflow_btn_w * 2.0).max(min_tab_w);
+                let max_visible = ((avail_with_nav / min_tab_w).floor() as usize).max(1);
+                let half = max_visible / 2;
+                let mut start = active_idx.saturating_sub(half);
+                let end = (start + max_visible).min(total_tabs);
+                if end - start < max_visible {
+                    start = end.saturating_sub(max_visible);
+                }
+                let has_left = start > 0;
+                let has_right = end < total_tabs;
+                let nav_reserved =
+                    (if has_left { overflow_btn_w } else { 0.0 })
+                        + (if has_right { overflow_btn_w } else { 0.0 });
+                let count = (end - start).max(1) as f64;
+                let w = ((strip_w - plus_w - nav_reserved).max(min_tab_w) / count)
+                    .clamp(min_tab_w, max_tab_w);
+                (start, end, has_left, has_right, w)
+            };
 
         let mut x = 0.0;
-        let mut new_views = Vec::with_capacity(tabs.len() + 1);
+        let mut new_views = Vec::with_capacity((end_idx - start_idx) + 3);
 
         let idx_font = mono_medium(10.0);
         let regular_font = sans_regular(11.5);
@@ -2569,7 +2774,59 @@ impl BrowserWindowController {
         let badge_font = mono_medium(9.0);
         let close_font = mono_regular(12.0);
 
-        for (i, tab) in tabs.iter().enumerate() {
+        // Left overflow indicator cell "«"
+        if show_left_more {
+            let nav_cell = make_custom_box(
+                self.mtm,
+                NSRect::new(
+                    NSPoint::new(x, 1.0),
+                    NSSize::new(overflow_btn_w, TAB_STRIP_HEIGHT - 1.0),
+                ),
+            );
+            nav_cell.setBorderWidth(0.0);
+            nav_cell.setFillColor(&p.bg_recessed);
+
+            let right_rule = make_custom_box(
+                self.mtm,
+                NSRect::new(
+                    NSPoint::new(overflow_btn_w - 1.0, 0.0),
+                    NSSize::new(1.0, TAB_STRIP_HEIGHT - 1.0),
+                ),
+            );
+            right_rule.setBorderWidth(0.0);
+            right_rule.setFillColor(&p.rule_hairline);
+            nav_cell.addSubview(&right_rule);
+
+            let btn = unsafe {
+                NSButton::buttonWithTitle_target_action(
+                    &NSString::from_str(""),
+                    Some(&*self.delegate),
+                    Some(sel!(onPrevTab:)),
+                    self.mtm,
+                )
+            };
+            btn.setBordered(false);
+            btn.setAttributedTitle(&tracked_label_aligned(
+                "«",
+                &mono_medium(12.0),
+                &p.ink_muted,
+                0.0,
+                NSTextAlignment::Center,
+                NSLineBreakMode::ByClipping,
+            ));
+            btn.setToolTip(Some(&NSString::from_str("Previous Tab (⌃⇧⇥)")));
+            btn.setFrame(NSRect::new(
+                NSPoint::new(0.0, 0.0),
+                NSSize::new(overflow_btn_w - 1.0, TAB_STRIP_HEIGHT - 1.0),
+            ));
+            nav_cell.addSubview(&btn);
+
+            self.ui.tab_strip.addSubview(&nav_cell);
+            new_views.push(nav_cell.into_super());
+            x += overflow_btn_w;
+        }
+
+        for (i, tab) in tabs.iter().enumerate().take(end_idx).skip(start_idx) {
             let is_active = Some(tab.id) == active_id;
             let is_suspended = tab.lifecycle == TabLifecycle::Suspended;
 
@@ -2630,7 +2887,7 @@ impl BrowserWindowController {
             let mut content_x = 30.0;
 
             // Archival [PIN] badge for pinned tabs
-            if tab.is_pinned {
+            if tab.is_pinned && tab_w >= 112.0 {
                 let pin_w = 34.0;
                 let pin_box = make_custom_box(
                     self.mtm,
@@ -2657,7 +2914,7 @@ impl BrowserWindowController {
             }
 
             // Sharp inverted [PRIV] badge for ephemeral tabs
-            if tab.is_ephemeral {
+            if tab.is_ephemeral && tab_w >= 118.0 {
                 let priv_w = 40.0;
                 let priv_box = make_custom_box(
                     self.mtm,
@@ -2683,8 +2940,8 @@ impl BrowserWindowController {
             }
 
             let close_w = 22.0;
-            let zzz_w = if is_suspended { 38.0 } else { 0.0 };
-            let title_w = (tab_w - content_x - close_w - zzz_w - 4.0).max(20.0);
+            let zzz_w = if is_suspended && tab_w >= 120.0 { 38.0 } else { 0.0 };
+            let title_w = (tab_w - content_x - close_w - zzz_w - 4.0).max(16.0);
 
             let title_text = tab.title.clone();
 
@@ -2704,7 +2961,7 @@ impl BrowserWindowController {
             cell.addSubview(&title_lbl);
 
             // [ZZZ] mono indicator for suspended tabs
-            if is_suspended {
+            if zzz_w > 0.0 {
                 let zzz_lbl = make_attributed_label(
                     self.mtm,
                     &tracked_label_aligned(
@@ -2768,9 +3025,58 @@ impl BrowserWindowController {
             self.ui.tab_strip.addSubview(&cell);
             new_views.push(cell.into_super());
             x += tab_w;
-            if x + plus_w > strip_w {
-                break;
-            }
+        }
+
+        // Right overflow indicator cell "»"
+        if show_right_more {
+            let nav_cell = make_custom_box(
+                self.mtm,
+                NSRect::new(
+                    NSPoint::new(x, 1.0),
+                    NSSize::new(overflow_btn_w, TAB_STRIP_HEIGHT - 1.0),
+                ),
+            );
+            nav_cell.setBorderWidth(0.0);
+            nav_cell.setFillColor(&p.bg_recessed);
+
+            let right_rule = make_custom_box(
+                self.mtm,
+                NSRect::new(
+                    NSPoint::new(overflow_btn_w - 1.0, 0.0),
+                    NSSize::new(1.0, TAB_STRIP_HEIGHT - 1.0),
+                ),
+            );
+            right_rule.setBorderWidth(0.0);
+            right_rule.setFillColor(&p.rule_hairline);
+            nav_cell.addSubview(&right_rule);
+
+            let btn = unsafe {
+                NSButton::buttonWithTitle_target_action(
+                    &NSString::from_str(""),
+                    Some(&*self.delegate),
+                    Some(sel!(onNextTab:)),
+                    self.mtm,
+                )
+            };
+            btn.setBordered(false);
+            btn.setAttributedTitle(&tracked_label_aligned(
+                "»",
+                &mono_medium(12.0),
+                &p.ink_muted,
+                0.0,
+                NSTextAlignment::Center,
+                NSLineBreakMode::ByClipping,
+            ));
+            btn.setToolTip(Some(&NSString::from_str("Next Tab (⌃⇥)")));
+            btn.setFrame(NSRect::new(
+                NSPoint::new(0.0, 0.0),
+                NSSize::new(overflow_btn_w - 1.0, TAB_STRIP_HEIGHT - 1.0),
+            ));
+            nav_cell.addSubview(&btn);
+
+            self.ui.tab_strip.addSubview(&nav_cell);
+            new_views.push(nav_cell.into_super());
+            x += overflow_btn_w;
         }
 
         // Flush [ + ] grid cell on the right
@@ -2963,8 +3269,17 @@ impl BrowserWindowController {
 
         let cell_h = TOP_BAR_HEIGHT - 1.0;
 
-        // Left cells: traffic-light gutter (76px) | [←] | [→] | DRIEICE |
-        let mut lx = TRAFFIC_LIGHT_INSET;
+        // Left cells: traffic-light gutter (76px windowed, 10px in native macOS fullscreen) | [←] | [→] | DRIEICE |
+        let is_win_fullscreen = self
+            .ui
+            .window
+            .styleMask()
+            .contains(NSWindowStyleMask::FullScreen);
+        let mut lx = if is_win_fullscreen {
+            FULLSCREEN_LEFT_INSET
+        } else {
+            TRAFFIC_LIGHT_INSET
+        };
         self.ui.div_left_1.setFrame(NSRect::new(
             NSPoint::new(lx, 1.0),
             NSSize::new(1.0, cell_h),
@@ -3112,13 +3427,23 @@ fn is_internal_url(url: &str) -> bool {
 }
 
 fn is_newtab_url(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    lower == "drieice://newtab" || lower == "drieice://newtab/"
+    let base = url
+        .trim()
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    base == "drieice://newtab" || base == "drieice://newtab/"
 }
 
 fn is_system_url(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    lower == "drieice://system" || lower == "drieice://system/"
+    let base = url
+        .trim()
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    base == "drieice://system" || base == "drieice://system/"
 }
 
 fn build_ui(

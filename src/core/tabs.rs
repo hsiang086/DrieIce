@@ -586,4 +586,58 @@ mod tests {
         assert_eq!(mgr.get(b).unwrap().lifecycle, TabLifecycle::Suspended);
         assert_eq!(mgr.get(c).unwrap().lifecycle, TabLifecycle::Active);
     }
+
+    #[test]
+    fn edge_cases_zero_warm_cap_closed_stack_overflow_suspended_neighbor_and_pinned_reopen() {
+        let t0 = Instant::now();
+        // Empty manager cycle/switch safety.
+        let mut mgr = TabManager::new(0, 120, true);
+        assert_eq!(mgr.cycle_tab_at(1, t0), None);
+        assert_eq!(mgr.cycle_tab_at(-1, t0), None);
+        assert_eq!(mgr.switch_to_index_at(0, t0), None);
+        assert_eq!(mgr.switch_to_last(), None);
+
+        // Single tab cycle stays on that tab.
+        let only = mgr.open_tab_at("https://only.com", false, true, t0);
+        assert_eq!(mgr.cycle_tab_at(1, t0 + Duration::from_secs(1)), Some(only));
+        assert_eq!(mgr.cycle_tab_at(-1, t0 + Duration::from_secs(2)), Some(only));
+
+        // max_warm_tabs == 0 immediately marks all unpinned warm tabs for eviction, exempting pinned & active.
+        let t2 = mgr.open_tab_at("https://two.com", false, true, t0 + Duration::from_secs(3));
+        let t3 = mgr.open_tab_at("https://three.com", false, true, t0 + Duration::from_secs(4));
+        mgr.toggle_pin(only);
+        let due = mgr.evaluate_suspensions(t0 + Duration::from_secs(5));
+        assert_eq!(due, vec![t2]);
+        assert!(mgr.mark_suspended(t2));
+
+        // Suspend all inactive, then close active tab when remaining neighbor is suspended -> promotes cleanly.
+        mgr.toggle_pin(only); // unpin `only` so all inactive can suspend
+        let extra = mgr.suspend_all_inactive();
+        assert_eq!(extra, vec![only]);
+        assert_eq!(mgr.get(only).unwrap().lifecycle, TabLifecycle::Suspended);
+        assert_eq!(mgr.get(t2).unwrap().lifecycle, TabLifecycle::Suspended);
+        let closed_active = mgr.close_tab_at(t3, t0 + Duration::from_secs(6)).unwrap();
+        assert_eq!(closed_active.id, t3);
+        assert_eq!(mgr.active_id(), Some(t2));
+        assert_eq!(mgr.get(t2).unwrap().lifecycle, TabLifecycle::Active);
+
+        // Closing a pinned tab and reopening preserves `is_pinned`.
+        mgr.toggle_pin(t2);
+        mgr.close_tab_at(t2, t0 + Duration::from_secs(7));
+        let reopened_pinned = mgr.reopen_closed_tab_at(t0 + Duration::from_secs(8)).unwrap();
+        assert!(mgr.get(reopened_pinned).unwrap().is_pinned);
+
+        // Overflowing closed_stack beyond MAX_CLOSED_STACK (50) retains only the 50 newest entries.
+        let mut stack_mgr = TabManager::new(3, 120, true);
+        for i in 0..(MAX_CLOSED_STACK + 5) {
+            let id = stack_mgr.open_tab_at(format!("https://site{i}.com"), false, true, t0);
+            stack_mgr.close_tab_at(id, t0);
+        }
+        assert_eq!(stack_mgr.closed_count(), MAX_CLOSED_STACK);
+        let newest = stack_mgr.reopen_closed_tab_at(t0).unwrap();
+        assert_eq!(
+            stack_mgr.get(newest).unwrap().url,
+            format!("https://site{}.com", MAX_CLOSED_STACK + 4)
+        );
+    }
 }

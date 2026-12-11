@@ -1,25 +1,28 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
 use block2::{DynBlock, RcBlock};
-use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSEventModifierFlags, NSWorkspace};
-use objc2_core_foundation::CGRect;
+use objc2::rc::{Retained, Weak};
+use objc2::runtime::{AnyObject, Bool, ProtocolObject};
+use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{
+    NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSEventModifierFlags, NSTextField,
+    NSWorkspace,
+};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
     NSDictionary, NSError, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSNumber, NSObject,
-    NSObjectNSKeyValueCoding, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString,
-    NSURLRequest, NSURL,
+    NSObjectNSKeyValueCoding, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSRunLoop,
+    NSRunLoopCommonModes, NSString, NSTimer, NSURLRequest, NSURL,
 };
 use objc2_web_kit::{
-    WKContentRuleList, WKFindConfiguration, WKFindResult, WKInactiveSchedulingPolicy, WKNavigation,
-    WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationType,
-    WKScriptMessage, WKScriptMessageHandler, WKUIDelegate, WKURLSchemeHandler,
-    WKUserContentController, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
-    WKWindowFeatures,
+    WKContentRuleList, WKFindConfiguration, WKFindResult, WKFrameInfo, WKFullscreenState,
+    WKInactiveSchedulingPolicy, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
+    WKNavigationDelegate, WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKUIDelegate,
+    WKURLSchemeHandler, WKUserContentController, WKWebView, WKWebViewConfiguration,
+    WKWebsiteDataStore, WKWindowFeatures,
 };
 
 use crate::core::tabs::TabId;
@@ -27,6 +30,26 @@ use crate::platform::macos::scheme_handler::DrieIceSchemeHandler;
 
 const SCRIPT_HANDLER_NAME: &str = "drieice";
 const INTERNAL_SCHEME: &str = "drieice";
+const FULLSCREEN_EXIT_TIMEOUT_SECS: f64 = 0.35;
+
+type OnceCallback = Box<dyn FnOnce()>;
+
+const EXIT_FULLSCREEN_JS: &str = r#"(function(){
+  try {
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(function(){});
+    }
+    if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+      document.webkitExitFullscreen();
+    }
+    var vids = document.querySelectorAll('video');
+    for (var i = 0; i < vids.length; i++) {
+      if (vids[i].webkitDisplayingFullscreen && vids[i].webkitExitFullscreen) {
+        vids[i].webkitExitFullscreen();
+      }
+    }
+  } catch (_) {}
+})();"#;
 
 const KVO_KEY_PATHS: &[&str] = &[
     "title",
@@ -35,6 +58,7 @@ const KVO_KEY_PATHS: &[&str] = &[
     "loading",
     "canGoBack",
     "canGoForward",
+    "fullscreenState",
 ];
 
 static KVO_CONTEXT_SENTINEL: u8 = 0;
@@ -65,12 +89,79 @@ pub enum WebViewEvent {
     /// JSON command payload sent strictly from a `drieice://` origin via
     /// `window.webkit.messageHandlers.drieice.postMessage(...)`.
     InternalAction(String),
+    /// Emitted when WebKit's HTML5 Element Fullscreen state transitions between
+    /// active fullscreen (`true`) and `WKFullscreenState::NotInFullscreen` (`false`).
+    FullscreenChanged(bool),
+}
+
+struct OneShotTimerTargetIvars {
+    callback: RefCell<Option<Box<dyn FnOnce()>>>,
+}
+
+define_class!(
+    // SAFETY:
+    // - `NSObject` has no special subclassing requirements.
+    // - `OneShotTimerTarget` is strictly main-thread-only and holds no `NSTimer` reference
+    //   (zero retain cycles).
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "DrieIceOneShotTimerTarget"]
+    #[ivars = OneShotTimerTargetIvars]
+    struct OneShotTimerTarget;
+
+    impl OneShotTimerTarget {
+        #[unsafe(method(handleTimeout:))]
+        fn handle_timeout(&self, timer: &NSTimer) {
+            timer.invalidate();
+            let cb = self.ivars().callback.borrow_mut().take();
+            if let Some(cb) = cb {
+                cb();
+            }
+        }
+    }
+
+    unsafe impl NSObjectProtocol for OneShotTimerTarget {}
+);
+
+impl OneShotTimerTarget {
+    fn schedule(
+        mtm: MainThreadMarker,
+        delay_secs: f64,
+        on_timeout: impl FnOnce() + 'static,
+    ) -> Retained<NSTimer> {
+        let target = mtm.alloc::<Self>().set_ivars(OneShotTimerTargetIvars {
+            callback: RefCell::new(Some(Box::new(on_timeout))),
+        });
+        // SAFETY: Standard `-[NSObject init]` on allocated `OneShotTimerTarget`.
+        let target: Retained<Self> = unsafe { msg_send![super(target), init] };
+
+        // SAFETY: `target` implements `handleTimeout:` and runs on `mainRunLoop`.
+        unsafe {
+            let timer = NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+                delay_secs,
+                &target,
+                sel!(handleTimeout:),
+                None,
+                false,
+            );
+            NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+            timer
+        }
+    }
+}
+
+struct FullscreenWaiter {
+    on_exit: Box<dyn FnOnce()>,
+    fallback_timer: Retained<NSTimer>,
 }
 
 struct WebViewBridgeIvars {
     tab_id: TabId,
     on_event: Rc<dyn Fn(TabId, WebViewEvent)>,
     active: Cell<bool>,
+    in_fullscreen: Cell<bool>,
+    fullscreen_exit_waiters: RefCell<Vec<FullscreenWaiter>>,
+    last_failed_url: RefCell<Option<String>>,
 }
 
 define_class!(
@@ -158,6 +249,18 @@ define_class!(
                         can_go_forward,
                     });
                 }
+                "fullscreenState" => {
+                    // SAFETY: Reading `WKWebView.fullscreenState` on the main thread.
+                    let state = unsafe { web_view.fullscreenState() };
+                    let is_fs = state != WKFullscreenState::NotInFullscreen;
+                    let prev = self.ivars().in_fullscreen.replace(is_fs);
+                    if prev != is_fs {
+                        self.emit(WebViewEvent::FullscreenChanged(is_fs));
+                    }
+                    if !is_fs {
+                        self.complete_fullscreen_waiters();
+                    }
+                }
                 _ => {}
             }
         }
@@ -217,7 +320,7 @@ define_class!(
                     let scheme_lower = scheme.to_string().to_ascii_lowercase();
                     if matches!(
                         scheme_lower.as_str(),
-                        "mailto" | "tel" | "sms" | "facetime" | "facetime-audio"
+                        "mailto" | "tel" | "sms" | "facetime" | "facetime-audio" | "maps"
                     ) {
                         NSWorkspace::sharedWorkspace().openURL(ns_url);
                         decision_handler.call((WKNavigationActionPolicy::Cancel,));
@@ -246,7 +349,7 @@ define_class!(
                         .as_ref()
                         .and_then(|u| u.absoluteString())
                         .map(|s| s.to_string())
-                        .filter(|s| !s.is_empty())
+                        .filter(|s| is_navigable_new_tab_url(s))
                     {
                         let background = if cmd_click || middle_click {
                             !modifiers.contains(NSEventModifierFlags::Shift)
@@ -288,11 +391,22 @@ define_class!(
                 return;
             }
 
-            let failing_url_key = NSString::from_str("NSErrorFailingURLStringKey");
-            let failing_url = error
-                .userInfo()
-                .objectForKey(&failing_url_key)
+            let user_info = error.userInfo();
+            let failing_url_str_key = NSString::from_str("NSErrorFailingURLStringKey");
+            let failing_url_obj_key = NSString::from_str("NSErrorFailingURLErrorKey");
+
+            let failing_url = user_info
+                .objectForKey(&failing_url_str_key)
                 .and_then(|obj| obj.downcast_ref::<NSString>().map(|s| s.to_string()))
+                .or_else(|| {
+                    user_info
+                        .objectForKey(&failing_url_obj_key)
+                        .and_then(|obj| {
+                            obj.downcast_ref::<NSURL>()
+                                .and_then(|u| u.absoluteString())
+                                .map(|s| s.to_string())
+                        })
+                })
                 .or_else(|| {
                     // SAFETY: Reading `WKWebView.URL` on the main thread.
                     unsafe { web_view.URL() }
@@ -305,6 +419,10 @@ define_class!(
                 return;
             }
 
+            if !failing_url.is_empty() {
+                *self.ivars().last_failed_url.borrow_mut() = Some(failing_url.clone());
+            }
+
             let description = error.localizedDescription().to_string();
             let html = render_error_folio(&failing_url, &description, &domain, code);
             let ns_html = NSString::from_str(&html);
@@ -313,6 +431,25 @@ define_class!(
             // SAFETY: Loading inline editorial error folio HTML on the main thread.
             unsafe {
                 let _ = web_view.loadHTMLString_baseURL(&ns_html, base_url.as_deref());
+            }
+        }
+
+        #[unsafe(method(webView:didCommitNavigation:))]
+        fn did_commit_navigation(
+            &self,
+            web_view: &WKWebView,
+            _navigation: Option<&WKNavigation>,
+        ) {
+            if !self.ivars().active.get() {
+                return;
+            }
+            // SAFETY: Reading `WKWebView.URL` on the main thread.
+            let committed_url = unsafe { web_view.URL() }
+                .and_then(|u| u.absoluteString())
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            if !committed_url.starts_with("drieice://error") {
+                *self.ivars().last_failed_url.borrow_mut() = None;
             }
         }
     }
@@ -333,12 +470,101 @@ define_class!(
                     .and_then(|u| u.absoluteString())
                     .map(|s| s.to_string());
 
-                if let Some(url) = url_str.filter(|s| !s.is_empty()) {
+                if let Some(url) = url_str.filter(|s| is_navigable_new_tab_url(s)) {
                     self.emit(WebViewEvent::WindowOpen { url });
                 }
             }
 
             None
+        }
+
+        #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
+        fn run_js_alert(
+            &self,
+            web_view: &WKWebView,
+            message: &NSString,
+            frame: &WKFrameInfo,
+            completion_handler: &DynBlock<dyn Fn()>,
+        ) {
+            if self.ivars().active.get() {
+                let mtm = web_view.mtm();
+                let alert = NSAlert::new(mtm);
+                alert.setAlertStyle(NSAlertStyle::Informational);
+                let title = dialog_origin_title(frame);
+                alert.setMessageText(&NSString::from_str(&title));
+                alert.setInformativeText(message);
+                alert.addButtonWithTitle(&NSString::from_str("OK"));
+                let _ = alert.runModal();
+            }
+            completion_handler.call(());
+        }
+
+        #[unsafe(method(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))]
+        fn run_js_confirm(
+            &self,
+            web_view: &WKWebView,
+            message: &NSString,
+            frame: &WKFrameInfo,
+            completion_handler: &DynBlock<dyn Fn(Bool)>,
+        ) {
+            let confirmed = if self.ivars().active.get() {
+                let mtm = web_view.mtm();
+                let alert = NSAlert::new(mtm);
+                alert.setAlertStyle(NSAlertStyle::Informational);
+                let title = dialog_origin_title(frame);
+                alert.setMessageText(&NSString::from_str(&title));
+                alert.setInformativeText(message);
+                alert.addButtonWithTitle(&NSString::from_str("OK"));
+                alert.addButtonWithTitle(&NSString::from_str("Cancel"));
+                alert.runModal() == NSAlertFirstButtonReturn
+            } else {
+                false
+            };
+            completion_handler.call((Bool::new(confirmed),));
+        }
+
+        #[unsafe(method(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:))]
+        fn run_js_prompt(
+            &self,
+            web_view: &WKWebView,
+            prompt: &NSString,
+            default_text: Option<&NSString>,
+            frame: &WKFrameInfo,
+            completion_handler: &DynBlock<dyn Fn(*mut NSString)>,
+        ) {
+            if !self.ivars().active.get() {
+                completion_handler.call((std::ptr::null_mut(),));
+                return;
+            }
+
+            let mtm = web_view.mtm();
+            let alert = NSAlert::new(mtm);
+            alert.setAlertStyle(NSAlertStyle::Informational);
+            let title = dialog_origin_title(frame);
+            alert.setMessageText(&NSString::from_str(&title));
+            alert.setInformativeText(prompt);
+            alert.addButtonWithTitle(&NSString::from_str("OK"));
+            alert.addButtonWithTitle(&NSString::from_str("Cancel"));
+
+            let input_frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(300.0, 24.0));
+            let field = NSTextField::initWithFrame(mtm.alloc(), input_frame);
+            field.setEditable(true);
+            field.setSelectable(true);
+            field.setBezeled(true);
+            if let Some(default) = default_text {
+                field.setStringValue(default);
+            }
+            alert.setAccessoryView(Some(&field));
+            alert.layout();
+            let _ = alert.window().makeFirstResponder(Some(&field));
+
+            if alert.runModal() == NSAlertFirstButtonReturn {
+                let value = field.stringValue();
+                // SAFETY: `value` stays alive for the entire synchronous `completion_handler` call.
+                completion_handler.call((Retained::as_ptr(&value) as *mut NSString,));
+            } else {
+                completion_handler.call((std::ptr::null_mut(),));
+            }
         }
     }
 );
@@ -353,6 +579,9 @@ impl WebViewBridge {
             tab_id,
             on_event,
             active: Cell::new(true),
+            in_fullscreen: Cell::new(false),
+            fullscreen_exit_waiters: RefCell::new(Vec::new()),
+            last_failed_url: RefCell::new(None),
         });
         // SAFETY: Standard `-[NSObject init]` on allocated `WebViewBridge`.
         unsafe { msg_send![super(this), init] }
@@ -367,6 +596,62 @@ impl WebViewBridge {
     fn deactivate(&self) {
         self.ivars().active.set(false);
     }
+
+    fn push_fullscreen_waiter(
+        &self,
+        on_exit: Box<dyn FnOnce()>,
+        fallback_timer: Retained<NSTimer>,
+    ) {
+        self.ivars()
+            .fullscreen_exit_waiters
+            .borrow_mut()
+            .push(FullscreenWaiter {
+                on_exit,
+                fallback_timer,
+            });
+    }
+
+    fn complete_fullscreen_waiters(&self) {
+        let waiters = std::mem::take(&mut *self.ivars().fullscreen_exit_waiters.borrow_mut());
+        for waiter in waiters {
+            waiter.fallback_timer.invalidate();
+            (waiter.on_exit)();
+        }
+    }
+
+    fn cancel_fullscreen_waiters(&self) {
+        let waiters = std::mem::take(&mut *self.ivars().fullscreen_exit_waiters.borrow_mut());
+        for waiter in waiters {
+            waiter.fallback_timer.invalidate();
+        }
+    }
+
+    fn take_last_failed_url(&self) -> Option<String> {
+        self.ivars().last_failed_url.borrow_mut().take()
+    }
+
+    fn clear_last_failed_url(&self) {
+        *self.ivars().last_failed_url.borrow_mut() = None;
+    }
+}
+
+fn dialog_origin_title(frame: &WKFrameInfo) -> String {
+    // SAFETY: Reading `WKFrameInfo.securityOrigin.host` on the main thread.
+    let host = unsafe { frame.securityOrigin().host() }.to_string();
+    if host.is_empty() {
+        "DrieIce".to_string()
+    } else {
+        format!("{host} says")
+    }
+}
+
+fn is_navigable_new_tab_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    !lower.starts_with("javascript:") && lower != "about:blank"
 }
 
 /// Owns a live `WKWebView`, its per-tab `WKUserContentController`, and its
@@ -470,7 +755,87 @@ impl WebViewHost {
         &self.web_view
     }
 
+    /// Returns `true` when this `WKWebView` is entering, actively in, or exiting
+    /// HTML5 Element Fullscreen (where WebKit presents its fullscreen window/backdrop).
+    pub fn is_in_fullscreen(&self) -> bool {
+        if self.torn_down {
+            return false;
+        }
+        // SAFETY: Reading `WKWebView.fullscreenState` on the main thread.
+        unsafe { self.web_view.fullscreenState() != WKFullscreenState::NotInFullscreen }
+    }
+
+    /// Exits HTML5 Element Fullscreen / media fullscreen before running `on_done`.
+    ///
+    /// - If not in fullscreen, invokes `on_done()` **synchronously with zero delay**.
+    /// - If in fullscreen, triggers DOM/video fullscreen exit AND
+    ///   `closeAllMediaPresentationsWithCompletionHandler:`, waits for WebKit's
+    ///   `fullscreenState` KVO transition to `NotInFullscreen` (backed by a 350ms
+    ///   `NSTimer` safety fallback), and guarantees `on_done` runs **exactly once**.
+    pub fn exit_fullscreen_then(&self, on_done: impl FnOnce() + 'static) {
+        if self.torn_down || !self.is_in_fullscreen() {
+            on_done();
+            return;
+        }
+
+        let mtm = self.web_view.mtm();
+        let fired = Rc::new(Cell::new(false));
+        let callback: Rc<RefCell<Option<OnceCallback>>> =
+            Rc::new(RefCell::new(Some(Box::new(on_done))));
+
+        let make_trigger = || {
+            let fired = Rc::clone(&fired);
+            let callback = Rc::clone(&callback);
+            move || {
+                if fired.replace(true) {
+                    return;
+                }
+                if let Some(cb) = callback.borrow_mut().take() {
+                    cb();
+                }
+            }
+        };
+
+        let trigger_kvo = make_trigger();
+        let trigger_media = make_trigger();
+        let trigger_timeout = make_trigger();
+
+        let fallback_timer = OneShotTimerTarget::schedule(
+            mtm,
+            FULLSCREEN_EXIT_TIMEOUT_SECS,
+            trigger_timeout,
+        );
+        self.bridge
+            .push_fullscreen_waiter(Box::new(trigger_kvo), fallback_timer);
+
+        // 1. Exit DOM / `<video>` fullscreen via JavaScript so WebKit dismisses its
+        //    fullscreen window and moves `WKWebView` back into the app hierarchy.
+        self.evaluate_js(EXIT_FULLSCREEN_JS);
+
+        // 2. Also close any native media/PiP fullscreen presentation. Only fire early
+        //    if WebKit has already reached `NotInFullscreen`; otherwise let KVO finish.
+        let weak_wv = Weak::from_retained(&self.web_view);
+        let completion = RcBlock::new(move || {
+            let exited = weak_wv
+                .load()
+                .map(|wv| {
+                    // SAFETY: Reading `WKWebView.fullscreenState` on the main thread.
+                    unsafe { wv.fullscreenState() == WKFullscreenState::NotInFullscreen }
+                })
+                .unwrap_or(true);
+            if exited {
+                trigger_media();
+            }
+        });
+        // SAFETY: Main-thread media presentation dismissal with valid heap block.
+        unsafe {
+            self.web_view
+                .closeAllMediaPresentationsWithCompletionHandler(Some(&completion));
+        }
+    }
+
     pub fn load_url(&self, url: &str) {
+        self.bridge.clear_last_failed_url();
         let ns_str = NSString::from_str(url);
         let ns_url = NSURL::URLWithString(&ns_str)
             .or_else(|| NSURL::URLWithString_encodingInvalidCharacters(&ns_str, true));
@@ -511,6 +876,10 @@ impl WebViewHost {
     }
 
     pub fn reload(&self) {
+        if let Some(failed_url) = self.bridge.take_last_failed_url() {
+            self.load_url(&failed_url);
+            return;
+        }
         // SAFETY: Main-thread `WKWebView` navigation call.
         unsafe {
             let _ = self.web_view.reload();
@@ -518,6 +887,10 @@ impl WebViewHost {
     }
 
     pub fn reload_from_origin(&self) {
+        if let Some(failed_url) = self.bridge.take_last_failed_url() {
+            self.load_url(&failed_url);
+            return;
+        }
         // SAFETY: Main-thread `WKWebView` navigation call.
         unsafe {
             let _ = self.web_view.reloadFromOrigin();
@@ -633,16 +1006,20 @@ impl WebViewHost {
     }
 
     /// Explicitly unregisters all KVO observers, removes the `WKScriptMessageHandler`,
-    /// clears delegates, stops loading and media, and removes the `WKWebView` from its
-    /// superview. Idempotent and also enforced by `Drop`.
+    /// exits any active fullscreen/media presentations, clears delegates, stops loading,
+    /// and removes the `WKWebView` from its superview. Idempotent and also enforced by `Drop`.
     pub fn teardown(&mut self) {
         if self.torn_down {
             return;
         }
+        let was_fullscreen = self.is_in_fullscreen();
         self.torn_down = true;
         self.bridge.deactivate();
+        self.bridge.cancel_fullscreen_waiters();
 
         // SAFETY:
+        // - If the web view was still in HTML5 fullscreen (e.g. direct teardown on quit/close),
+        //   proactively dismiss DOM & media fullscreen presentations before detaching.
         // - Every key path registered in `new()` with `kvo_context()` is removed exactly once
         //   before `web_view` or `bridge` can deallocate.
         // - Removing script message handler `"drieice"` breaks `WKUserContentController`'s strong
@@ -650,6 +1027,16 @@ impl WebViewHost {
         // - Weak delegates are cleared, loading/media are halted, and the view is detached from
         //   AppKit's view hierarchy on the main thread.
         unsafe {
+            if was_fullscreen {
+                let ns_script = NSString::from_str(EXIT_FULLSCREEN_JS);
+                self.web_view
+                    .evaluateJavaScript_completionHandler(&ns_script, None);
+            }
+            self.web_view
+                .closeAllMediaPresentationsWithCompletionHandler(None);
+            self.web_view.pauseAllMediaPlaybackWithCompletionHandler(None);
+            self.web_view.stopLoading();
+
             let observer: &NSObject = &self.bridge;
             let observed: &NSObject = &self.web_view;
             for key_path in KVO_KEY_PATHS {
@@ -664,10 +1051,6 @@ impl WebViewHost {
 
             self.web_view.setNavigationDelegate(None);
             self.web_view.setUIDelegate(None);
-            self.web_view.stopLoading();
-            self.web_view.pauseAllMediaPlaybackWithCompletionHandler(None);
-            self.web_view
-                .closeAllMediaPresentationsWithCompletionHandler(None);
             self.web_view.removeFromSuperview();
         }
     }
@@ -712,7 +1095,7 @@ fn render_error_folio(failing_url: &str, description: &str, domain: &str, code: 
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ERR // Transmission Interrupted — DrieIce</title>
 <style>
-  :root {{
+  :root, html[data-theme="parchment"] {{
     --bg: #F7F5F0;
     --paper: #FFFFFF;
     --ink: #0A0A0A;
@@ -723,20 +1106,18 @@ fn render_error_folio(failing_url: &str, description: &str, domain: &str, code: 
     --plate-filter: grayscale(100%) contrast(1.4);
     --plate-blend: multiply;
   }}
-  @media (prefers-color-scheme: dark) {{
-    :root {{
-      --bg: #08080A;
-      --paper: #101014;
-      --ink: #F5F3EE;
-      --muted: #84848E;
-      --rule: #3A3A44;
-      --hairline: #24242C;
-      --cobalt: #3847FF;
-      --plate-filter: grayscale(100%) invert(1) contrast(1.4);
-      --plate-blend: screen;
-    }}
+  html[data-theme="obsidian"] {{
+    --bg: #08080A;
+    --paper: #101014;
+    --ink: #F5F3EE;
+    --muted: #84848E;
+    --rule: #3A3A44;
+    --hairline: #24242C;
+    --cobalt: #3847FF;
+    --plate-filter: grayscale(100%) invert(1) contrast(1.4);
+    --plate-blend: screen;
   }}
-  * {{ box-sizing: border-box; border-radius: 0 !important; }}
+  * {{ box-sizing: border-box; border-radius: 0 !important; box-shadow: none !important; }}
   html, body {{
     margin: 0; padding: 0; min-height: 100vh;
     background: var(--bg); color: var(--ink);
@@ -846,7 +1227,7 @@ fn render_error_folio(failing_url: &str, description: &str, domain: &str, code: 
       </div>
     </section>
     <aside class="right">
-      <img class="plate" src="drieice://assets/art/astro-plate.jpg" alt="Celestial diagram plate">
+      <img class="plate" src="/assets/art/astro-plate.jpg" alt="Celestial diagram plate">
     </aside>
   </main>
   <footer class="foot">
@@ -856,6 +1237,18 @@ fn render_error_folio(failing_url: &str, description: &str, domain: &str, code: 
 </div>
 <script>
   (function () {{
+    window.__drieiceSetTheme = function (theme) {{
+      if (theme === "obsidian" || theme === "parchment") {{
+        document.documentElement.dataset.theme = theme;
+      }}
+    }};
+    fetch("/api/state.json")
+      .then(function (r) {{ return r.ok ? r.json() : null; }})
+      .then(function (st) {{
+        if (st && st.theme) window.__drieiceSetTheme(st.theme);
+      }})
+      .catch(function () {{}});
+
     var retryBtn = document.getElementById("retry-btn");
     var homeBtn = document.getElementById("home-btn");
     function post(payload) {{
@@ -903,6 +1296,18 @@ mod tests {
         assert!(html.contains("&lt;script&gt;x&lt;/script&gt;"));
         assert!(html.contains("&quot; onclick=&quot;alert(1)&quot;"));
         assert!(html.contains("ERR // TRANSMISSION INTERRUPTED"));
-        assert!(html.contains("drieice://assets/art/astro-plate.jpg"));
+        assert!(html.contains("/assets/art/astro-plate.jpg"));
+        assert!(!html.contains("window.location.reload"));
+    }
+
+    #[test]
+    fn filters_non_navigable_new_tab_urls() {
+        assert!(is_navigable_new_tab_url("https://example.com"));
+        assert!(is_navigable_new_tab_url("drieice://system"));
+        assert!(!is_navigable_new_tab_url(""));
+        assert!(!is_navigable_new_tab_url("   "));
+        assert!(!is_navigable_new_tab_url("about:blank"));
+        assert!(!is_navigable_new_tab_url("javascript:void(0)"));
+        assert!(!is_navigable_new_tab_url("JAVASCRIPT:alert(1)"));
     }
 }

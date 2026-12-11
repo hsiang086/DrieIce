@@ -491,6 +491,15 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
         cmd_opt,
         target,
     );
+    view_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    add_responder_item(
+        mtm,
+        &view_menu,
+        "Toggle Full Screen",
+        sel!(toggleFullScreen:),
+        "f",
+        NSEventModifierFlags::Command | NSEventModifierFlags::Control,
+    );
     attach_submenu(mtm, &main_menu, "View", &view_menu);
 
     // 5. History menu

@@ -316,7 +316,7 @@ impl BrowserConfig {
         fs::write(path, json)
     }
 
-    /// Normalizes empty critical strings back to safe defaults and drops malformed search engines.
+    /// Normalizes empty/invalid critical fields back to safe defaults and deduplicates search engines.
     pub fn sanitized(mut self) -> Self {
         if self.search_engine_template.trim().is_empty() {
             self.search_engine_template = DEFAULT_SEARCH_TEMPLATE.to_string();
@@ -324,18 +324,43 @@ impl BrowserConfig {
         if self.homepage.trim().is_empty() {
             self.homepage = DEFAULT_HOMEPAGE.to_string();
         }
+        if self.idle_suspend_secs == 0 {
+            self.idle_suspend_secs = DEFAULT_IDLE_SUSPEND_SECS;
+        }
+
+        let mut seen_triggers = std::collections::HashSet::new();
         self.search_engines.retain_mut(|eng| {
-            eng.trigger = eng.trigger.trim().to_string();
-            eng.name = eng.name.trim().to_string();
+            eng.trigger = eng
+                .trigger
+                .trim()
+                .trim_start_matches('@')
+                .to_ascii_lowercase();
             eng.url_template = eng.url_template.trim().to_string();
+            if eng.trigger.is_empty() || eng.url_template.is_empty() {
+                return false;
+            }
+            if !seen_triggers.insert(eng.trigger.clone()) {
+                return false;
+            }
+
+            eng.name = eng.name.trim().to_string();
+            if eng.name.is_empty() {
+                eng.name = eng.trigger.clone();
+            }
+
             eng.home_url = eng.home_url.trim().to_string();
+            if eng.home_url.is_empty() {
+                eng.home_url = derive_home_url(&eng.url_template);
+            }
+
+            let mut seen_aliases = std::collections::HashSet::new();
             eng.aliases = eng
                 .aliases
                 .iter()
-                .map(|a| a.trim().to_string())
-                .filter(|a| !a.is_empty())
+                .map(|a| a.trim().trim_start_matches('@').to_ascii_lowercase())
+                .filter(|a| !a.is_empty() && a != &eng.trigger && seen_aliases.insert(a.clone()))
                 .collect();
-            !eng.trigger.is_empty() && !eng.url_template.is_empty()
+            true
         });
         self
     }
@@ -344,6 +369,9 @@ impl BrowserConfig {
     /// or appends a new `SAVED` bookmark and returns `true`.
     pub fn toggle_bookmark(&mut self, label: String, url: String) -> bool {
         let trimmed_url = url.trim();
+        if trimmed_url.is_empty() {
+            return false;
+        }
         let target_key = normalized_bookmark_url(trimmed_url);
 
         let before = self.bookmarks.len();
@@ -374,6 +402,22 @@ impl BrowserConfig {
         });
         true
     }
+}
+
+fn derive_home_url(url_template: &str) -> String {
+    let sample = url_template.replace("{query}", "test");
+    if let Ok(parsed) = url::Url::parse(&sample) {
+        if let Some(host) = parsed.host_str() {
+            let mut origin = format!("{}://{host}", parsed.scheme());
+            if let Some(port) = parsed.port() {
+                origin.push(':');
+                origin.push_str(&port.to_string());
+            }
+            origin.push('/');
+            return origin;
+        }
+    }
+    DEFAULT_HOMEPAGE.to_string()
 }
 
 fn normalized_bookmark_url(raw: &str) -> String {
@@ -449,6 +493,52 @@ mod tests {
         // Empty label falls back to display_url.
         assert!(cfg.toggle_bookmark("   ".to_string(), "https://www.rust-lang.org/".to_string()));
         assert_eq!(cfg.bookmarks.last().unwrap().label, "rust-lang.org");
+
+        // Toggling existing default bookmark (`https://github.com`) with WKWebView trailing slash removes it.
+        assert!(!cfg.toggle_bookmark("GitHub".to_string(), "https://github.com/".to_string()));
+
+        // Empty / whitespace URL is safely ignored without mutating bookmarks.
+        let before = cfg.bookmarks.len();
+        assert!(!cfg.toggle_bookmark("Empty".to_string(), "   ".to_string()));
+        assert_eq!(cfg.bookmarks.len(), before);
+    }
+
+    #[test]
+    fn sanitized_handles_zero_idle_negative_json_and_duplicate_engines() {
+        let dir = unique_temp_dir("sanitize-edge");
+        fs::create_dir_all(&dir).unwrap();
+
+        // Negative numbers fail JSON deserialization and safely fall back to defaults.
+        let neg_path = dir.join("neg.json");
+        fs::write(&neg_path, r#"{"idle_suspend_secs": -10, "max_warm_tabs": -1}"#).unwrap();
+        assert_eq!(BrowserConfig::load_from(&neg_path), BrowserConfig::default());
+
+        // Zero idle_suspend_secs, leading `@`, duplicates, empty name/home_url get sanitized cleanly.
+        let edge_path = dir.join("edge.json");
+        fs::write(
+            &edge_path,
+            r#"{
+                "idle_suspend_secs": 0,
+                "search_engines": [
+                    { "trigger": " @MyEngine ", "aliases": ["@m", "M", "myengine", ""], "name": " ", "url_template": "https://search.example.org/find?q={query}", "home_url": "" },
+                    { "trigger": "myengine", "aliases": ["dup"], "name": "Duplicate", "url_template": "https://dup.example.org/?q={query}", "home_url": "https://dup.example.org/" },
+                    { "trigger": "   ", "aliases": [], "name": "BadEmptyTrigger", "url_template": "https://bad.example.org/?q={query}", "home_url": "" },
+                    { "trigger": "notemplate", "aliases": [], "name": "BadEmptyTemplate", "url_template": "  ", "home_url": "" }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let loaded = BrowserConfig::load_from(&edge_path);
+        assert_eq!(loaded.idle_suspend_secs, DEFAULT_IDLE_SUSPEND_SECS);
+        assert_eq!(loaded.search_engines.len(), 1);
+        let eng = &loaded.search_engines[0];
+        assert_eq!(eng.trigger, "myengine");
+        assert_eq!(eng.aliases, vec!["m"]);
+        assert_eq!(eng.name, "myengine");
+        assert_eq!(eng.home_url, "https://search.example.org/");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

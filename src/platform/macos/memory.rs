@@ -54,7 +54,11 @@ impl MemorySweeper {
         interval_secs: f64,
         on_tick: impl Fn() + 'static,
     ) -> Self {
-        let interval = interval_secs.max(1.0);
+        let interval = if interval_secs.is_finite() {
+            interval_secs.clamp(1.0, 86_400.0)
+        } else {
+            15.0
+        };
         let target = MemorySweepTarget::new(mtm, on_tick);
 
         // SAFETY:

@@ -96,6 +96,9 @@ struct RuleAction {
     action_type: &'static str,
 }
 
+/// Apple WebKit Content Blocker enforces a maximum of 50,000 rules per rule list.
+const MAX_WEBKIT_RULES: usize = 50_000;
+
 /// Compiles built-in third-party blocker rules merged with an optional user `blocklist.txt`.
 pub fn compile_rules_json(custom_blocklist_path: Option<&Path>) -> CompiledRuleBundle {
     let mut seen = HashSet::new();
@@ -110,6 +113,9 @@ pub fn compile_rules_json(custom_blocklist_path: Option<&Path>) -> CompiledRuleB
     if let Some(path) = custom_blocklist_path {
         if let Ok(contents) = fs::read_to_string(path) {
             for domain in parse_blocklist(&contents) {
+                if domains.len() >= MAX_WEBKIT_RULES {
+                    break;
+                }
                 if seen.insert(domain.clone()) {
                     domains.push(domain);
                 }
@@ -143,17 +149,45 @@ pub fn compile_rules_json(custom_blocklist_path: Option<&Path>) -> CompiledRuleB
 }
 
 /// Parses a plain-text custom blocklist (one domain per line, `#` comments ignored).
+/// Also tolerates UTF-8 BOMs, hosts-file prefixes (`0.0.0.0` / `127.0.0.1`),
+/// adblock `||domain^` syntax, and pasted URLs with schemes, ports, or paths.
 pub fn parse_blocklist(contents: &str) -> Vec<String> {
+    let stripped = contents.strip_prefix('\u{feff}').unwrap_or(contents);
     let mut out = Vec::new();
-    for raw_line in contents.lines() {
+    for raw_line in stripped.lines() {
         // Strip inline comments and surrounding whitespace.
         let without_comment = match raw_line.find('#') {
             Some(idx) => &raw_line[..idx],
             None => raw_line,
         };
-        let mut entry = without_comment.trim().to_ascii_lowercase();
+        let trimmed = without_comment.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        // Support hosts-file format (`0.0.0.0 tracker.com` / `127.0.0.1 tracker.com`).
+        let token = if let Some((first, rest)) = trimmed.split_once(char::is_whitespace) {
+            if first == "0.0.0.0" || first == "127.0.0.1" {
+                rest.split_whitespace().next().unwrap_or("")
+            } else {
+                // Reject arbitrary multi-word non-hosts lines (e.g. `not a domain!`).
+                continue;
+            }
+        } else {
+            trimmed
+        };
+
+        let mut entry = token.to_ascii_lowercase();
         if entry.is_empty() {
             continue;
+        }
+
+        // Support uBlock/EasyList syntax (`||tracker.com^`).
+        if let Some(rest) = entry.strip_prefix("||") {
+            entry = rest.to_string();
+        }
+        if let Some(caret) = entry.find('^') {
+            entry.truncate(caret);
         }
 
         // Normalize pasted URLs or wildcard prefixes like `*.tracker.com`.
@@ -164,6 +198,12 @@ pub fn parse_blocklist(contents: &str) -> Vec<String> {
         }
         if let Some(slash) = entry.find(['/', '?', '#']) {
             entry.truncate(slash);
+        }
+        // Strip optional `:port` from pasted URLs (e.g. `tracker.com:8443`).
+        if let Some((host_part, port_part)) = entry.rsplit_once(':') {
+            if !port_part.is_empty() && port_part.bytes().all(|b| b.is_ascii_digit()) {
+                entry = host_part.to_string();
+            }
         }
         while let Some(rest) = entry.strip_prefix("*.") {
             entry = rest.to_string();
@@ -331,5 +371,43 @@ mod tests {
         assert!(has_escaped);
 
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn blocklist_handles_bom_hosts_adblock_ports_and_malformed_regex_chars() {
+        let raw = "\u{feff}UPPER.TRACKER.COM\n\
+            0.0.0.0 pihole.ads.net\n\
+            127.0.0.1 local-block.org # comment\n\
+            ||ublock.tracker.io^\n\
+            http://port.tracker.dev:8443/pixel.gif?a=1\n\
+            bad+plus.com\n\
+            bad?query.com\n\
+            bad*star.com\n\
+            (evil).com\n\
+            not_a_domain\n\
+            \n";
+
+        let parsed = parse_blocklist(raw);
+        assert_eq!(
+            parsed,
+            vec![
+                "upper.tracker.com",
+                "pihole.ads.net",
+                "local-block.org",
+                "ublock.tracker.io",
+                "port.tracker.dev",
+            ]
+        );
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let empty_tmp = std::env::temp_dir().join(format!("drieice-empty-blocklist-{nanos}.txt"));
+        fs::write(&empty_tmp, "   \n# only comments\n").unwrap();
+        let base = compile_rules_json(None);
+        let from_empty = compile_rules_json(Some(&empty_tmp));
+        assert_eq!(from_empty, base);
+        let _ = fs::remove_file(&empty_tmp);
     }
 }
