@@ -3,6 +3,7 @@ pub mod blocker_bridge;
 pub mod downloads;
 pub mod memory;
 pub mod scheme_handler;
+pub mod split_divider;
 pub mod theme;
 pub mod updater_bridge;
 pub mod webview;

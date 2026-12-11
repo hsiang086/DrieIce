@@ -1,6 +1,6 @@
 [package]
 name = "drieice"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 description = "Ultra-minimal, keyboard-first native macOS web browser"
 
@@ -163,7 +163,7 @@ serde_json = "1"
 
 [profile.release]
 opt-level = "z"
-lto = "thin"
+lto = true
 codegen-units = 1
 strip = true
 panic = "abort"

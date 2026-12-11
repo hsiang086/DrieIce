@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::time::Instant;
@@ -23,16 +24,18 @@ use objc2_foundation::{
 use objc2_web_kit::WKContentRuleList;
 use serde::Serialize;
 
-use crate::core::config::{Bookmark, BrowserConfig, SearchEngine, ThemePreference};
+use crate::core::config::{config_path, Bookmark, BrowserConfig, SearchEngine, ThemePreference};
 use crate::core::history::{now_epoch_secs, HistoryEntry, HistoryStore};
 use crate::core::keymap::{Command, PALETTE_COMMANDS};
 use crate::core::omnibar::{display_url, match_search_engine, resolve_input_with_engines};
+use crate::core::reader::{is_safe_reader_url, parse_reader_document, render_reader_folio};
 use crate::core::session::SavedSession;
-use crate::core::tabs::{TabId, TabLifecycle, TabManager};
+use crate::core::tabs::{SplitPane, TabId, TabLifecycle, TabManager};
 use crate::core::updater::{ReleaseInfo, UpdateCheckOutcome, APP_VERSION};
 use crate::platform::macos::downloads::{reveal_in_finder, DownloadManager, DownloadState};
 use crate::platform::macos::memory::{current_rss_bytes, MemorySweeper};
-use crate::platform::macos::scheme_handler::DrieIceSchemeHandler;
+use crate::platform::macos::scheme_handler::{resolve_public_dir, DrieIceSchemeHandler};
+use crate::platform::macos::split_divider::{SplitDividerView, SPLIT_DIVIDER_HIT_WIDTH};
 use crate::platform::macos::theme::{
     mono_medium, mono_regular, sans_medium, sans_regular, serif_display, serif_italic,
     tracked_label, tracked_label_aligned, window_appearance, EditorialPalette,
@@ -47,7 +50,8 @@ const TAB_STRIP_HEIGHT: f64 = 30.0;
 const TRAFFIC_LIGHT_INSET: f64 = 80.0;
 const FULLSCREEN_LEFT_INSET: f64 = 10.0;
 const PROGRESS_BAR_HEIGHT: f64 = 2.0;
-const SWEEP_INTERVAL_SECS: f64 = 15.0;
+const MEDIA_POLL_INTERVAL_SECS: f64 = 3.0;
+const SWEEP_EVERY_N_TICKS: u32 = 5;
 const STATUS_TOAST_SECS: f64 = 2.8;
 const STARTUP_UPDATE_DELAY_SECS: f64 = 3.0;
 
@@ -86,6 +90,8 @@ const ZOOM_STEP: f64 = 0.1;
 
 const NEWTAB_URL: &str = "drieice://newtab";
 const SYSTEM_URL: &str = "drieice://system";
+const SETTINGS_URL: &str = "drieice://settings";
+const READER_BASE_URL: &str = "drieice://reader";
 
 /// Shared application-wide services owned by `AppDelegate` and referenced by all windows.
 pub struct SharedServices {
@@ -194,6 +200,25 @@ struct EditorialDownloadPayload {
 }
 
 #[derive(Serialize)]
+struct EditorialConfigPayload {
+    search_engine_template: String,
+    homepage: String,
+    max_warm_tabs: usize,
+    idle_suspend_secs: u64,
+    blocker_enabled: bool,
+    auto_hide_single_tab: bool,
+    ephemeral_by_default: bool,
+    theme: &'static str,
+    bookmarks: Vec<Bookmark>,
+    search_engines: Vec<SearchEngine>,
+    restore_session: bool,
+    record_history: bool,
+    auto_check_updates: bool,
+    update_repo: String,
+    config_path: String,
+}
+
+#[derive(Serialize)]
 struct EditorialStatePayload {
     version: &'static str,
     theme: &'static str,
@@ -208,6 +233,7 @@ struct EditorialStatePayload {
     downloads: Vec<EditorialDownloadPayload>,
     history: Vec<HistoryEntry>,
     update: EditorialUpdatePayload,
+    config: EditorialConfigPayload,
 }
 
 #[derive(Serialize)]
@@ -219,6 +245,10 @@ struct EditorialTabPayload {
     is_ephemeral: bool,
     is_pinned: bool,
     is_shield_enabled: bool,
+    is_playing_media: bool,
+    is_muted: bool,
+    is_reader_mode: bool,
+    split_pane: Option<&'static str>,
 }
 
 struct UiHandles {
@@ -254,6 +284,11 @@ struct UiHandles {
     // Web content host
     web_container: Retained<NSView>,
 
+    // Dual-Folio Split View divider & 2px top focus bars (children of web_container)
+    split_divider: Retained<SplitDividerView>,
+    split_focus_left: Retained<NSBox>,
+    split_focus_right: Retained<NSBox>,
+
     // Inline Find-in-Page bar (0px opaque Swiss cell)
     find_bar: Retained<NSBox>,
     find_prefix: Retained<NSTextField>,
@@ -285,7 +320,10 @@ struct UiHandles {
 struct BrowserState {
     tab_manager: TabManager,
     tabs: HashMap<TabId, LiveOrSuspendedTab>,
+    reader_hosts: HashMap<TabId, Rc<RefCell<WebViewHost>>>,
+    hints_active_tab: Option<TabId>,
     sweeper: Option<MemorySweeper>,
+    sweep_tick_count: u32,
     updater: Option<UpdaterBridge>,
     update_state: UpdateUiState,
     startup_update_timer: Option<Retained<NSTimer>>,
@@ -555,6 +593,19 @@ define_class!(
             }
         }
 
+        #[unsafe(method(onToggleMuteTab:))]
+        fn on_toggle_mute_tab(&self, sender: Option<&AnyObject>) {
+            let Some(ctrl) = self.ivars().controller.upgrade() else {
+                return;
+            };
+            if let Some(btn) = sender.and_then(|s| s.downcast_ref::<NSControl>()) {
+                let raw = btn.tag();
+                if raw > 0 {
+                    ctrl.toggle_mute_tab(TabId(raw as u64));
+                }
+            }
+        }
+
         #[unsafe(method(onFindPrev:))]
         fn on_find_prev(&self, _sender: Option<&AnyObject>) {
             if let Some(ctrl) = self.ivars().controller.upgrade() {
@@ -637,7 +688,7 @@ impl BrowserWindowController {
                 let cfg = services.config.borrow();
                 (cfg.theme, TabManager::from_config(&cfg))
             };
-            let ui = build_ui(mtm, &delegate, initial_theme);
+            let ui = build_ui(mtm, &delegate, weak.clone(), initial_theme);
             if let Some(origin) = cascade_origin {
                 ui.window.setFrameOrigin(origin);
             }
@@ -654,7 +705,10 @@ impl BrowserWindowController {
             let state = BrowserState {
                 tab_manager,
                 tabs: HashMap::new(),
+                reader_hosts: HashMap::new(),
+                hints_active_tab: None,
                 sweeper: None,
+                sweep_tick_count: 0,
                 updater: None,
                 update_state: UpdateUiState::Idle,
                 startup_update_timer: None,
@@ -733,11 +787,23 @@ impl BrowserWindowController {
 
     /// Saves all non-ephemeral tabs in this window into `~/.config/drieice/session.json`.
     pub fn persist_session(&self) {
-        let (tabs, active_id) = {
+        let (tabs, active_id, split_companion_id, split_ratio) = {
             let st = self.state.borrow();
-            (st.tab_manager.tabs().to_vec(), st.tab_manager.active_id())
+            let split = st.tab_manager.split_state();
+            (
+                st.tab_manager.tabs().to_vec(),
+                st.tab_manager.active_id(),
+                split.map(|s| s.companion_tab_id()),
+                split.map(|s| s.ratio),
+            )
         };
-        if let Some(session) = SavedSession::from_tabs(&tabs, active_id, now_epoch_secs()) {
+        if let Some(session) = SavedSession::from_tabs_with_split(
+            &tabs,
+            active_id,
+            split_companion_id,
+            split_ratio,
+            now_epoch_secs(),
+        ) {
             let _ = session.save();
         } else {
             let _ = SavedSession::clear();
@@ -764,17 +830,28 @@ impl BrowserWindowController {
         self.push_theme_to_internal_pages(theme);
     }
 
-    /// Updates live status pill and internal folios when shared downloads/history/bookmarks change.
+    /// Updates live status pill and internal folios when shared downloads/history/bookmarks/config change.
     pub fn on_shared_state_changed(&self) {
         if self.state.borrow().is_torn_down {
             return;
         }
+        let (max_warm, idle_secs, blocker_enabled) = {
+            let cfg = self.services.config.borrow();
+            (cfg.max_warm_tabs, cfg.idle_suspend_secs, cfg.blocker_enabled)
+        };
+        {
+            let mut st = self.state.borrow_mut();
+            st.tab_manager.set_limits(max_warm, idle_secs);
+            st.tab_manager.set_default_shield_enabled(blocker_enabled);
+        }
+        self.layout_views();
         self.update_status_pill();
         self.notify_internal_pages_state_changed();
     }
 
-    /// Restores saved session pre-suspended: ONLY `active_index` instantiates a live `WKWebView`;
-    /// all other restored tabs start `TabLifecycle::Suspended` for `<50 ms` startup!
+    /// Restores saved session pre-suspended: ONLY `active_index` (plus optional split companion)
+    /// instantiates a live `WKWebView`; all other restored tabs start `TabLifecycle::Suspended`
+    /// for `<50 ms` startup!
     fn restore_saved_session(self: &Rc<Self>) -> bool {
         let Some(session) = SavedSession::load() else {
             return false;
@@ -787,13 +864,18 @@ impl BrowserWindowController {
         }
 
         let active_idx = session.active_index.min(session.tabs.len() - 1);
+        let companion_idx = session
+            .split_companion_index
+            .filter(|&idx| idx < session.tabs.len() && idx != active_idx);
         let mut active_tab_info: Option<(TabId, String, bool)> = None;
+        let mut companion_tab_info: Option<(TabId, String, bool)> = None;
         let mut suspended_ids: Vec<TabId> = Vec::with_capacity(session.tabs.len().saturating_sub(1));
 
         {
             let mut st = self.state.borrow_mut();
             for (idx, saved) in session.tabs.iter().enumerate() {
                 let is_active = idx == active_idx;
+                let is_companion = companion_idx == Some(idx);
                 let id = st.tab_manager.open_tab(&saved.url, false, is_active);
                 st.tab_manager
                     .update_metadata(id, Some(saved.title.clone()), Some(saved.url.clone()));
@@ -807,12 +889,23 @@ impl BrowserWindowController {
                 }
                 if is_active {
                     active_tab_info = Some((id, saved.url.clone(), saved.is_shield_enabled));
+                } else if is_companion {
+                    companion_tab_info = Some((id, saved.url.clone(), saved.is_shield_enabled));
                 } else {
                     suspended_ids.push(id);
                 }
             }
-            // Mark all non-active restored tabs suspended AFTER `active_idx` is active so tab 0
-            // (which `open_tab` initially activated when `active_id` was None) is now Warm and
+            if let (Some((active_id, _, _)), Some((comp_id, _, _))) =
+                (&active_tab_info, &companion_tab_info)
+            {
+                st.tab_manager
+                    .enter_split(*active_id, *comp_id, SplitPane::Left);
+                if let Some(ratio) = session.split_ratio {
+                    st.tab_manager.set_split_ratio(ratio);
+                }
+            }
+            // Mark all non-visible restored tabs suspended AFTER `active_idx` (and split companion)
+            // are active so tab 0 (which `open_tab` initially activated when `active_id` was None)
             // transitions cleanly to `TabLifecycle::Suspended`.
             for id in suspended_ids {
                 st.tab_manager.mark_suspended(id);
@@ -827,7 +920,6 @@ impl BrowserWindowController {
 
         if let Some((active_id, url, shield_enabled)) = active_tab_info {
             let host = self.create_live_webview(active_id, false, shield_enabled);
-            host.borrow().web_view().setHidden(false);
             self.state
                 .borrow_mut()
                 .tabs
@@ -835,6 +927,19 @@ impl BrowserWindowController {
             if !url.trim().is_empty() && !url.eq_ignore_ascii_case("about:blank") {
                 host.borrow().load_url(&url);
             }
+
+            if let Some((comp_id, comp_url, comp_shield)) = companion_tab_info {
+                let comp_host = self.create_live_webview(comp_id, false, comp_shield);
+                self.state
+                    .borrow_mut()
+                    .tabs
+                    .insert(comp_id, LiveOrSuspendedTab::Live(comp_host.clone()));
+                if !comp_url.trim().is_empty() && !comp_url.eq_ignore_ascii_case("about:blank") {
+                    comp_host.borrow().load_url(&comp_url);
+                }
+            }
+
+            self.sync_visible_webviews();
             self.bring_overlays_to_front();
             self.focus_active_webview();
             return true;
@@ -849,16 +954,22 @@ impl BrowserWindowController {
             if st.is_torn_down {
                 return;
             }
-            // Persist non-ephemeral tabs before tearing down.
+            // Persist non-ephemeral tabs (and optional split companion) before tearing down.
             let tabs_snapshot = st.tab_manager.tabs().to_vec();
             let active_snapshot = st.tab_manager.active_id();
-            if let Some(session) =
-                SavedSession::from_tabs(&tabs_snapshot, active_snapshot, now_epoch_secs())
-            {
+            let split_snapshot = st.tab_manager.split_state();
+            if let Some(session) = SavedSession::from_tabs_with_split(
+                &tabs_snapshot,
+                active_snapshot,
+                split_snapshot.map(|s| s.companion_tab_id()),
+                split_snapshot.map(|s| s.ratio),
+                now_epoch_secs(),
+            ) {
                 let _ = session.save();
             }
 
             st.is_torn_down = true;
+            st.hints_active_tab = None;
             let sweeper = st.sweeper.take();
             let updater = st.updater.take();
             let startup_timer = st.startup_update_timer.take();
@@ -869,6 +980,9 @@ impl BrowserWindowController {
                 if let LiveOrSuspendedTab::Live(host) = tab {
                     live_hosts.push(host);
                 }
+            }
+            for (_, reader_host) in st.reader_hosts.drain() {
+                live_hosts.push(reader_host);
             }
             st.tab_strip_subviews.clear();
             st.switcher_row_subviews.clear();
@@ -915,14 +1029,34 @@ impl BrowserWindowController {
         (self.services.on_window_closed)(self.window_key());
     }
 
-    /// Runs `action` immediately if the active tab is not in HTML5 Element Fullscreen;
-    /// otherwise cleanly dismisses WebKit's fullscreen presentation first so switching,
+    /// Runs `action` immediately if no visible tab (including split panes) is in HTML5 Element
+    /// Fullscreen; otherwise cleanly dismisses WebKit's fullscreen presentation first so switching,
     /// opening, closing, or overlaying tabs never strands a black fullscreen backdrop.
     fn run_after_exiting_fullscreen(self: &Rc<Self>, action: impl FnOnce(Rc<Self>) + 'static) {
         if self.state.borrow().is_torn_down {
             return;
         }
-        if let Some(host) = self.active_live_host() {
+        let visible_hosts: Vec<Rc<RefCell<WebViewHost>>> = {
+            let st = self.state.borrow();
+            let mut ids = Vec::with_capacity(2);
+            if let Some(split) = st.tab_manager.split_state() {
+                ids.push(split.left_id);
+                ids.push(split.right_id);
+            } else if let Some(aid) = st.tab_manager.active_id() {
+                ids.push(aid);
+            }
+            let mut hosts = Vec::with_capacity(ids.len() * 2);
+            for id in ids {
+                if let Some(LiveOrSuspendedTab::Live(h)) = st.tabs.get(&id) {
+                    hosts.push(h.clone());
+                }
+                if let Some(r) = st.reader_hosts.get(&id) {
+                    hosts.push(r.clone());
+                }
+            }
+            hosts
+        };
+        for host in visible_hosts {
             let in_fullscreen = host.borrow().is_in_fullscreen();
             if in_fullscreen {
                 let weak = Rc::downgrade(self);
@@ -1113,7 +1247,7 @@ impl BrowserWindowController {
                 }
             }
             Command::ZoomIn => {
-                if let Some(host) = self.active_live_host() {
+                if let Some(host) = self.active_visible_host() {
                     let cur = host.borrow().page_zoom();
                     let next = (cur + ZOOM_STEP).min(ZOOM_MAX);
                     host.borrow().set_page_zoom(next);
@@ -1121,7 +1255,7 @@ impl BrowserWindowController {
                 }
             }
             Command::ZoomOut => {
-                if let Some(host) = self.active_live_host() {
+                if let Some(host) = self.active_visible_host() {
                     let cur = host.borrow().page_zoom();
                     let next = (cur - ZOOM_STEP).max(ZOOM_MIN);
                     host.borrow().set_page_zoom(next);
@@ -1129,7 +1263,7 @@ impl BrowserWindowController {
                 }
             }
             Command::ZoomReset => {
-                if let Some(host) = self.active_live_host() {
+                if let Some(host) = self.active_visible_host() {
                     host.borrow().set_page_zoom(1.0);
                     self.show_status_toast("ZOOM 100%".to_string());
                 }
@@ -1278,6 +1412,198 @@ impl BrowserWindowController {
             Command::InstallUpdate => {
                 self.prompt_and_install_update();
             }
+            Command::OpenSettings => {
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    ctrl.dismiss_switcher(false);
+                    ctrl.dismiss_autocomplete();
+                    let existing = {
+                        let st = ctrl.state.borrow();
+                        st.tab_manager
+                            .tabs()
+                            .iter()
+                            .find(|t| is_settings_url(&t.url))
+                            .map(|t| t.id)
+                    };
+                    if let Some(id) = existing {
+                        ctrl.activate_tab(id);
+                    } else {
+                        let ephemeral = ctrl.services.config.borrow().ephemeral_by_default;
+                        ctrl.open_tab(SETTINGS_URL, ephemeral, true);
+                    }
+                });
+            }
+            Command::ToggleReaderMode => {
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    ctrl.dismiss_switcher(false);
+                    ctrl.dismiss_autocomplete();
+                    ctrl.dismiss_link_hints();
+                    let active_info = {
+                        let st = ctrl.state.borrow();
+                        st.tab_manager.active_tab().map(|t| {
+                            let has_reader = st.reader_hosts.contains_key(&t.id);
+                            let host = match st.tabs.get(&t.id) {
+                                Some(LiveOrSuspendedTab::Live(h)) => Some(h.clone()),
+                                _ => None,
+                            };
+                            (t.id, has_reader, t.url.clone(), host)
+                        })
+                    };
+                    let Some((active_id, has_reader, url, host_opt)) = active_info else {
+                        return;
+                    };
+                    if has_reader {
+                        ctrl.exit_reader_mode(active_id);
+                        ctrl.show_status_toast("READER OFF".to_string());
+                    } else if is_http_url(&url) {
+                        if let Some(host) = host_opt {
+                            let script_path = resolve_public_dir().join("scripts/reader.js");
+                            match fs::read_to_string(&script_path) {
+                                Ok(script) => {
+                                    host.borrow().evaluate_js_in_client_world(&script);
+                                }
+                                Err(_) => {
+                                    ctrl.show_status_toast("READER UNAVAILABLE".to_string());
+                                }
+                            }
+                        } else {
+                            ctrl.show_status_toast("READER UNAVAILABLE".to_string());
+                        }
+                    } else {
+                        ctrl.show_status_toast("READER UNAVAILABLE".to_string());
+                    }
+                });
+            }
+            Command::ToggleLinkHints => {
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    ctrl.dismiss_switcher(false);
+                    ctrl.dismiss_find_bar_with_focus(false);
+                    ctrl.dismiss_autocomplete();
+                    ctrl.focus_active_webview();
+                    let Some(host) = ctrl.active_visible_host() else {
+                        return;
+                    };
+                    let theme = ctrl.services.config.borrow().theme.as_str();
+                    let script_path = resolve_public_dir().join("scripts/hints.js");
+                    if let Ok(script) = fs::read_to_string(&script_path) {
+                        let combined = format!(
+                            "{script}\n; window.__drieiceHints && window.__drieiceHints.toggle(\"{theme}\");"
+                        );
+                        host.borrow().evaluate_js_in_client_world(&combined);
+                    }
+                });
+            }
+            Command::ToggleSplitView => {
+                self.run_after_exiting_fullscreen(|ctrl| {
+                    ctrl.dismiss_switcher(false);
+                    ctrl.dismiss_autocomplete();
+                    ctrl.dismiss_link_hints();
+
+                    let already_split = ctrl.state.borrow().tab_manager.split_state().is_some();
+                    if already_split {
+                        let demoted = ctrl.state.borrow_mut().tab_manager.exit_split();
+                        if let Some(comp_id) = demoted {
+                            ctrl.set_tab_hidden(comp_id, true);
+                        }
+                        ctrl.sync_visible_webviews();
+                        ctrl.layout_views();
+                        ctrl.sync_chrome_for_active_tab();
+                        ctrl.rebuild_tab_strip();
+                        ctrl.persist_session();
+                        ctrl.notify_internal_pages_state_changed();
+                        ctrl.focus_active_webview();
+                        ctrl.show_status_toast("SPLIT OFF".to_string());
+                        return;
+                    }
+
+                    let split_plan = {
+                        let st = ctrl.state.borrow();
+                        let tabs = st.tab_manager.tabs();
+                        if tabs.len() >= 2 {
+                            let active_idx = st
+                                .tab_manager
+                                .active_id()
+                                .and_then(|aid| st.tab_manager.index_of(aid))
+                                .unwrap_or(0);
+                            let active_id = tabs[active_idx].id;
+                            let comp_idx = (active_idx + 1) % tabs.len();
+                            let comp_id = tabs[comp_idx].id;
+                            let comp_needs_rehydrate = tabs[comp_idx].lifecycle
+                                == TabLifecycle::Suspended
+                                || matches!(
+                                    st.tabs.get(&comp_id),
+                                    Some(LiveOrSuspendedTab::Suspended { .. }) | None
+                                );
+                            Some((active_id, Some((comp_id, comp_needs_rehydrate))))
+                        } else if tabs.len() == 1 {
+                            Some((tabs[0].id, None))
+                        } else {
+                            None
+                        }
+                    };
+
+                    match split_plan {
+                        Some((active_id, Some((comp_id, comp_needs_rehydrate)))) => {
+                            if comp_needs_rehydrate {
+                                ctrl.rehydrate_tab(comp_id);
+                            }
+                            ctrl.state.borrow_mut().tab_manager.enter_split(
+                                active_id,
+                                comp_id,
+                                SplitPane::Left,
+                            );
+                            ctrl.sync_visible_webviews();
+                            ctrl.bring_overlays_to_front();
+                            ctrl.layout_views();
+                            ctrl.sync_chrome_for_active_tab();
+                            ctrl.rebuild_tab_strip();
+                            ctrl.persist_session();
+                            ctrl.notify_internal_pages_state_changed();
+                            ctrl.focus_active_webview();
+                            ctrl.show_status_toast("SPLIT FOLIO".to_string());
+                        }
+                        Some((existing_id, None)) => {
+                            let (homepage, ephemeral) = {
+                                let cfg = ctrl.services.config.borrow();
+                                (cfg.homepage.clone(), cfg.ephemeral_by_default)
+                            };
+                            let new_id = ctrl.open_tab(&homepage, ephemeral, false);
+                            ctrl.state.borrow_mut().tab_manager.enter_split(
+                                existing_id,
+                                new_id,
+                                SplitPane::Right,
+                            );
+                            ctrl.sync_visible_webviews();
+                            ctrl.bring_overlays_to_front();
+                            ctrl.layout_views();
+                            ctrl.sync_chrome_for_active_tab();
+                            ctrl.rebuild_tab_strip();
+                            ctrl.persist_session();
+                            ctrl.notify_internal_pages_state_changed();
+                            ctrl.focus_omnibar();
+                            ctrl.show_status_toast("SPLIT FOLIO".to_string());
+                        }
+                        None => {}
+                    }
+                });
+            }
+            Command::SwitchSplitPane => {
+                self.dismiss_link_hints();
+                let switched = self.state.borrow_mut().tab_manager.switch_split_pane();
+                if switched.is_some() {
+                    self.update_split_focus_colors();
+                    self.sync_chrome_for_active_tab();
+                    self.rebuild_tab_strip();
+                    self.persist_session();
+                    self.notify_internal_pages_state_changed();
+                    self.focus_active_webview();
+                }
+            }
+            Command::ToggleMuteTab => {
+                let active_id = self.state.borrow().tab_manager.active_id();
+                if let Some(id) = active_id {
+                    self.toggle_mute_tab(id);
+                }
+            }
             Command::Escape => {
                 self.handle_escape();
             }
@@ -1291,6 +1617,7 @@ impl BrowserWindowController {
             let mb = bytes as f64 / (1024.0 * 1024.0);
             (mb * 10.0).round() / 10.0
         });
+        let split_state = st.tab_manager.split_state();
         let tabs = st
             .tab_manager
             .tabs()
@@ -1307,6 +1634,13 @@ impl BrowserWindowController {
                 is_ephemeral: t.is_ephemeral,
                 is_pinned: t.is_pinned,
                 is_shield_enabled: t.is_shield_enabled,
+                is_playing_media: t.is_playing_media,
+                is_muted: t.is_muted,
+                is_reader_mode: st.reader_hosts.contains_key(&t.id),
+                split_pane: split_state.and_then(|s| s.pane_for(t.id)).map(|p| match p {
+                    SplitPane::Left => "left",
+                    SplitPane::Right => "right",
+                }),
             })
             .collect();
 
@@ -1388,6 +1722,24 @@ impl BrowserWindowController {
             },
         };
 
+        let config = EditorialConfigPayload {
+            search_engine_template: cfg.search_engine_template.clone(),
+            homepage: cfg.homepage.clone(),
+            max_warm_tabs: cfg.max_warm_tabs,
+            idle_suspend_secs: cfg.idle_suspend_secs,
+            blocker_enabled: cfg.blocker_enabled,
+            auto_hide_single_tab: cfg.auto_hide_single_tab,
+            ephemeral_by_default: cfg.ephemeral_by_default,
+            theme: cfg.theme.as_str(),
+            bookmarks: cfg.bookmarks.clone(),
+            search_engines: cfg.search_engines.clone(),
+            restore_session: cfg.restore_session,
+            record_history: cfg.record_history,
+            auto_check_updates: cfg.auto_check_updates,
+            update_repo: cfg.update_repo.clone(),
+            config_path: config_path().to_string_lossy().to_string(),
+        };
+
         let payload = EditorialStatePayload {
             version: APP_VERSION,
             theme: cfg.theme.as_str(),
@@ -1402,6 +1754,7 @@ impl BrowserWindowController {
             downloads,
             history,
             update,
+            config,
         };
         serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())
     }
@@ -1682,6 +2035,17 @@ impl BrowserWindowController {
             theme.as_str()
         );
         self.eval_js_on_internal_tabs(&script);
+
+        let reader_hosts: Vec<Rc<RefCell<WebViewHost>>> = {
+            let st = self.state.borrow();
+            if st.is_torn_down {
+                return;
+            }
+            st.reader_hosts.values().cloned().collect()
+        };
+        for host in reader_hosts {
+            host.borrow().evaluate_js(&script);
+        }
     }
 
     fn notify_internal_pages_state_changed(&self) {
@@ -1922,6 +2286,7 @@ impl BrowserWindowController {
             .autocomplete_container
             .setBorderColor(&p.rule_strong);
 
+        self.update_split_focus_colors();
         self.rebuild_tab_strip();
         self.rebuild_switcher_rows();
         self.rebuild_autocomplete_rows();
@@ -1963,10 +2328,18 @@ impl BrowserWindowController {
                 return event_ptr.as_ptr();
             };
 
-            // Dismiss Quick Switcher or Omnibar Autocomplete when clicking outside their frames.
+            // Dismiss Quick Switcher or Omnibar Autocomplete, cleanly focus omnibar before
+            // field-editor `insertText:` transactions, or focus the clicked split pane.
             if event.r#type() == NSEventType::LeftMouseDown {
+                if let Some(ev_win) = event.window(ctrl.mtm) {
+                    let ev_key = (&*ev_win as *const NSWindow) as usize;
+                    if ev_key != ctrl.window_key() {
+                        return event_ptr.as_ptr();
+                    }
+                }
                 let pt = event.locationInWindow();
-                if ctrl.state.borrow().switcher_visible {
+                let had_switcher = ctrl.state.borrow().switcher_visible;
+                if had_switcher {
                     let frame = ctrl.ui.switcher_container.frame();
                     let inside = pt.x >= frame.origin.x
                         && pt.x <= frame.origin.x + frame.size.width
@@ -1976,24 +2349,86 @@ impl BrowserWindowController {
                         ctrl.dismiss_switcher(false);
                     }
                 }
-                if ctrl.state.borrow().autocomplete_visible {
+
+                let top_visible = !ctrl.ui.top_bar.isHidden();
+                let inside_omni = if top_visible {
+                    let omni_pt = ctrl.ui.omnibar_box.convertPoint_fromView(pt, None);
+                    let b = ctrl.ui.omnibar_box.bounds();
+                    omni_pt.x >= 0.0
+                        && omni_pt.x <= b.size.width
+                        && omni_pt.y >= 0.0
+                        && omni_pt.y <= b.size.height
+                } else {
+                    false
+                };
+
+                let had_autocomplete = ctrl.state.borrow().autocomplete_visible;
+                if had_autocomplete {
                     let ac_frame = ctrl.ui.autocomplete_container.frame();
-                    let omni_frame = ctrl.ui.omnibar_box.frame();
-                    let top_frame = ctrl.ui.top_bar.frame();
-                    let omni_win_x = top_frame.origin.x + omni_frame.origin.x;
-                    let omni_win_y = top_frame.origin.y + omni_frame.origin.y;
                     let inside_ac = pt.x >= ac_frame.origin.x
                         && pt.x <= ac_frame.origin.x + ac_frame.size.width
                         && pt.y >= ac_frame.origin.y
                         && pt.y <= ac_frame.origin.y + ac_frame.size.height;
-                    let inside_omni = pt.x >= omni_win_x
-                        && pt.x <= omni_win_x + omni_frame.size.width
-                        && pt.y >= omni_win_y
-                        && pt.y <= omni_win_y + omni_frame.size.height;
                     if !inside_ac && !inside_omni {
                         ctrl.dismiss_autocomplete();
                     }
                 }
+
+                // Clicking an unfocused omnibar swaps to the full URL and selects all BEFORE
+                // AppKit starts a field-editor `insertText:` transaction (prevents NSRangeException).
+                if !had_switcher && inside_omni && ctrl.ui.omnibar.currentEditor().is_none() {
+                    ctrl.focus_omnibar();
+                    return std::ptr::null_mut();
+                }
+
+                // In Dual-Folio Split View, clicking the unfocused half switches focus cleanly
+                // while letting the mouse event pass through untouched to the webpage.
+                if !had_switcher && !had_autocomplete {
+                    let (split_opt, find_visible) = {
+                        let st = ctrl.state.borrow();
+                        (st.tab_manager.split_state(), st.find_visible)
+                    };
+                    if let Some(split) = split_opt {
+                        let web_pt = ctrl.ui.web_container.convertPoint_fromView(pt, None);
+                        let web_bounds = ctrl.ui.web_container.bounds();
+                        let inside_web = web_pt.x >= 0.0
+                            && web_pt.x <= web_bounds.size.width
+                            && web_pt.y >= 0.0
+                            && web_pt.y <= web_bounds.size.height;
+                        let inside_find = if find_visible {
+                            let f = ctrl.ui.find_bar.frame();
+                            web_pt.x >= f.origin.x
+                                && web_pt.x <= f.origin.x + f.size.width
+                                && web_pt.y >= f.origin.y
+                                && web_pt.y <= f.origin.y + f.size.height
+                        } else {
+                            false
+                        };
+                        let div_frame = ctrl.ui.split_divider.frame();
+                        let inside_divider = web_pt.x >= div_frame.origin.x
+                            && web_pt.x <= div_frame.origin.x + div_frame.size.width
+                            && web_pt.y >= div_frame.origin.y
+                            && web_pt.y <= div_frame.origin.y + div_frame.size.height;
+
+                        if inside_web && !inside_find && !inside_divider {
+                            let w = web_bounds.size.width;
+                            let left_w = ((w - 1.0) * split.ratio)
+                                .round()
+                                .clamp(160.0, (w - 161.0).max(160.0));
+                            if (web_pt.x - left_w).abs() > SPLIT_DIVIDER_HIT_WIDTH * 0.5 {
+                                let clicked_pane = if web_pt.x < left_w {
+                                    SplitPane::Left
+                                } else {
+                                    SplitPane::Right
+                                };
+                                if clicked_pane != split.focused_pane {
+                                    ctrl.focus_split_pane(clicked_pane);
+                                }
+                            }
+                        }
+                    }
+                }
+
                 return event_ptr.as_ptr();
             }
 
@@ -2053,12 +2488,65 @@ impl BrowserWindowController {
 
     fn start_memory_sweeper(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        let sweeper = MemorySweeper::start(self.mtm, SWEEP_INTERVAL_SECS, move || {
+        let sweeper = MemorySweeper::start(self.mtm, MEDIA_POLL_INTERVAL_SECS, move || {
             if let Some(ctrl) = weak.upgrade() {
-                ctrl.run_memory_sweep();
+                ctrl.on_periodic_tick();
             }
         });
         self.state.borrow_mut().sweeper = Some(sweeper);
+    }
+
+    fn on_periodic_tick(self: &Rc<Self>) {
+        let run_sweep = {
+            let mut st = self.state.borrow_mut();
+            if st.is_torn_down {
+                return;
+            }
+            st.sweep_tick_count = st.sweep_tick_count.wrapping_add(1);
+            st.sweep_tick_count.is_multiple_of(SWEEP_EVERY_N_TICKS)
+        };
+        self.poll_media_playback_states();
+        if run_sweep {
+            self.run_memory_sweep();
+        }
+    }
+
+    fn poll_media_playback_states(self: &Rc<Self>) {
+        let live_tabs: Vec<(TabId, Rc<RefCell<WebViewHost>>)> = {
+            let st = self.state.borrow();
+            if st.is_torn_down {
+                return;
+            }
+            st.tabs
+                .iter()
+                .filter_map(|(&id, tab)| match tab {
+                    LiveOrSuspendedTab::Live(h) => Some((id, h.clone())),
+                    LiveOrSuspendedTab::Suspended { .. } => None,
+                })
+                .collect()
+        };
+
+        for (tab_id, host) in live_tabs {
+            let weak = Rc::downgrade(self);
+            host.borrow().request_media_playback_state(move |playing| {
+                let Some(ctrl) = weak.upgrade() else {
+                    return;
+                };
+                let changed = {
+                    let mut st = ctrl.state.borrow_mut();
+                    if st.is_torn_down {
+                        return;
+                    }
+                    st.tab_manager
+                        .set_media_playing(tab_id, playing)
+                        .unwrap_or(false)
+                };
+                if changed {
+                    ctrl.rebuild_tab_strip();
+                    ctrl.notify_internal_pages_state_changed();
+                }
+            });
+        }
     }
 
     pub fn on_content_rules_ready(&self, rule_list: Retained<WKContentRuleList>) {
@@ -2121,52 +2609,97 @@ impl BrowserWindowController {
         Rc::new(RefCell::new(host))
     }
 
+    fn create_reader_webview(self: &Rc<Self>, tab_id: TabId) -> Rc<RefCell<WebViewHost>> {
+        let weak = Rc::downgrade(self);
+        let host = WebViewHost::new(
+            self.mtm,
+            tab_id,
+            true,
+            None,
+            Some(&self.scheme_handler),
+            move |id, event| {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.handle_reader_webview_event(id, event);
+                }
+            },
+        );
+
+        let web_view = host.web_view();
+        web_view.setFrame(self.ui.web_container.bounds());
+        web_view.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        self.ui.web_container.addSubview(web_view);
+
+        Rc::new(RefCell::new(host))
+    }
+
     fn navigate_active_tab(self: &Rc<Self>, url: &str) {
         let active_id = self.state.borrow().tab_manager.active_id();
-        if let (Some(id), Some(host)) = (active_id, self.active_live_host()) {
-            self.state
-                .borrow_mut()
-                .tab_manager
-                .update_metadata(id, None, Some(url.to_string()));
+        if let Some(id) = active_id {
+            self.navigate_tab(id, url);
+        }
+    }
+
+    fn navigate_tab(self: &Rc<Self>, id: TabId, url: &str) {
+        self.exit_reader_mode(id);
+        let host = {
+            let st = self.state.borrow();
+            match st.tabs.get(&id) {
+                Some(LiveOrSuspendedTab::Live(h)) => Some(h.clone()),
+                _ => None,
+            }
+        };
+        if let Some(host) = host {
+            let is_active = {
+                let mut st = self.state.borrow_mut();
+                st.tab_manager
+                    .update_metadata(id, None, Some(url.to_string()));
+                if st.hints_active_tab == Some(id) {
+                    st.hints_active_tab = None;
+                }
+                st.tab_manager.active_id() == Some(id)
+            };
             host.borrow().load_url(url);
-            self.sync_omnibar_text();
+            if is_active {
+                self.sync_omnibar_text();
+                self.focus_active_webview();
+            }
             self.rebuild_tab_strip();
-            self.focus_active_webview();
         }
     }
 
     fn open_tab(self: &Rc<Self>, url: &str, is_ephemeral: bool, activate: bool) -> TabId {
+        if activate {
+            self.dismiss_link_hints();
+        }
         let blocker_default = self.services.config.borrow().blocker_enabled;
-        let (tab_id, prev_active, shield_enabled) = {
+        let (tab_id, shield_enabled) = {
             let mut st = self.state.borrow_mut();
-            let prev = st.tab_manager.active_id();
             let id = st.tab_manager.open_tab(url, is_ephemeral, activate);
             let shield = st
                 .tab_manager
                 .get(id)
                 .map(|t| t.is_shield_enabled)
                 .unwrap_or(blocker_default);
-            (id, prev, shield)
+            (id, shield)
         };
 
         let host = self.create_live_webview(tab_id, is_ephemeral, shield_enabled);
-        let is_now_active = {
+        let (is_now_active, is_now_visible) = {
             let mut st = self.state.borrow_mut();
             st.tabs
                 .insert(tab_id, LiveOrSuspendedTab::Live(host.clone()));
-            st.tab_manager.active_id() == Some(tab_id)
+            (
+                st.tab_manager.active_id() == Some(tab_id),
+                st.tab_manager.is_visible_tab(tab_id),
+            )
         };
 
-        if is_now_active {
-            if let Some(prev_id) = prev_active {
-                if prev_id != tab_id {
-                    self.set_tab_hidden(prev_id, true);
-                }
-            }
-            host.borrow().web_view().setHidden(false);
+        self.sync_visible_webviews();
+        if is_now_visible {
             self.bring_overlays_to_front();
-        } else {
-            host.borrow().web_view().setHidden(true);
         }
 
         if !url.trim().is_empty() && !url.eq_ignore_ascii_case("about:blank") {
@@ -2188,22 +2721,15 @@ impl BrowserWindowController {
     }
 
     fn activate_tab(self: &Rc<Self>, id: TabId) {
-        let (prev_active, prev_lifecycle) = {
+        self.dismiss_link_hints();
+        let prev_lifecycle = {
             let mut st = self.state.borrow_mut();
-            let prev_active = st.tab_manager.active_id();
-            let prev_lifecycle = st.tab_manager.activate_tab(id);
-            (prev_active, prev_lifecycle)
+            st.tab_manager.activate_tab(id)
         };
 
         let Some(prev_lifecycle) = prev_lifecycle else {
             return;
         };
-
-        if let Some(old_id) = prev_active {
-            if old_id != id {
-                self.set_tab_hidden(old_id, true);
-            }
-        }
 
         let needs_rehydrate = prev_lifecycle == TabLifecycle::Suspended
             || matches!(
@@ -2212,10 +2738,9 @@ impl BrowserWindowController {
             );
         if needs_rehydrate {
             self.rehydrate_tab(id);
-        } else {
-            self.set_tab_hidden(id, false);
         }
 
+        self.sync_visible_webviews();
         self.bring_overlays_to_front();
         self.run_memory_sweep();
         self.persist_session();
@@ -2227,7 +2752,7 @@ impl BrowserWindowController {
     }
 
     fn rehydrate_tab(self: &Rc<Self>, id: TabId) {
-        let (saved_state, tab_url, is_ephemeral, is_shield_enabled) = {
+        let (saved_state, tab_url, is_ephemeral, is_shield_enabled, is_muted) = {
             let mut st = self.state.borrow_mut();
             let Some(rec) = st.tab_manager.get(id).cloned() else {
                 return;
@@ -2240,11 +2765,19 @@ impl BrowserWindowController {
                 }
                 None => None,
             };
-            (saved, rec.url, rec.is_ephemeral, rec.is_shield_enabled)
+            (
+                saved,
+                rec.url,
+                rec.is_ephemeral,
+                rec.is_shield_enabled,
+                rec.is_muted,
+            )
         };
 
         let host = self.create_live_webview(id, is_ephemeral, is_shield_enabled);
-        host.borrow().web_view().setHidden(false);
+        if is_muted {
+            host.borrow().set_muted(true);
+        }
         self.state
             .borrow_mut()
             .tabs
@@ -2258,17 +2791,24 @@ impl BrowserWindowController {
     }
 
     fn close_tab(self: &Rc<Self>, id: TabId) {
-        let (removed_tab, new_active, is_empty) = {
+        let (removed_tab, removed_reader, new_active, is_empty) = {
             let mut st = self.state.borrow_mut();
             if st.tab_manager.close_tab(id).is_none() {
                 return;
             }
+            if st.hints_active_tab == Some(id) {
+                st.hints_active_tab = None;
+            }
             let removed = st.tabs.remove(&id);
+            let removed_reader = st.reader_hosts.remove(&id);
             let new_active = st.tab_manager.active_id();
             let empty = st.tab_manager.is_empty();
-            (removed, new_active, empty)
+            (removed, removed_reader, new_active, empty)
         };
 
+        if let Some(reader_host) = removed_reader {
+            reader_host.borrow_mut().teardown();
+        }
         if let Some(LiveOrSuspendedTab::Live(host)) = removed_tab {
             host.borrow_mut().teardown();
         }
@@ -2285,11 +2825,10 @@ impl BrowserWindowController {
             );
             if is_suspended {
                 self.rehydrate_tab(next_id);
-            } else {
-                self.set_tab_hidden(next_id, false);
             }
         }
 
+        self.sync_visible_webviews();
         self.bring_overlays_to_front();
         self.persist_session();
         self.layout_views();
@@ -2300,28 +2839,20 @@ impl BrowserWindowController {
     }
 
     fn reopen_closed_tab(self: &Rc<Self>) {
-        let (prev_active, reopened_info) = {
+        self.dismiss_link_hints();
+        let reopened_info = {
             let mut st = self.state.borrow_mut();
-            let prev = st.tab_manager.active_id();
             let Some(new_id) = st.tab_manager.reopen_closed_tab() else {
                 return;
             };
-            let rec = st.tab_manager.get(new_id).cloned();
-            (prev, rec)
+            st.tab_manager.get(new_id).cloned()
         };
 
         let Some(rec) = reopened_info else {
             return;
         };
 
-        if let Some(old_id) = prev_active {
-            if old_id != rec.id {
-                self.set_tab_hidden(old_id, true);
-            }
-        }
-
         let host = self.create_live_webview(rec.id, rec.is_ephemeral, rec.is_shield_enabled);
-        host.borrow().web_view().setHidden(false);
         self.state
             .borrow_mut()
             .tabs
@@ -2331,6 +2862,7 @@ impl BrowserWindowController {
             host.borrow().load_url(&rec.url);
         }
 
+        self.sync_visible_webviews();
         self.bring_overlays_to_front();
         self.run_memory_sweep();
         self.persist_session();
@@ -2344,20 +2876,39 @@ impl BrowserWindowController {
     fn suspend_tab_ids(&self, ids: &[TabId]) -> usize {
         let mut count = 0;
         for &id in ids {
-            let live_host = {
+            let (live_host, reader_host) = {
                 let mut st = self.state.borrow_mut();
-                if st.tab_manager.active_id() == Some(id) {
+                let Some(rec) = st.tab_manager.get(id) else {
+                    continue;
+                };
+                if st.tab_manager.is_visible_tab(id)
+                    || rec.is_pinned
+                    || (rec.is_playing_media && !rec.is_muted)
+                {
                     continue;
                 }
-                match st.tabs.remove(&id) {
+                let live = match st.tabs.remove(&id) {
                     Some(LiveOrSuspendedTab::Live(host)) => Some(host),
                     Some(other) => {
                         st.tabs.insert(id, other);
                         None
                     }
                     None => None,
-                }
+                };
+                let reader = if live.is_some() {
+                    if st.hints_active_tab == Some(id) {
+                        st.hints_active_tab = None;
+                    }
+                    st.reader_hosts.remove(&id)
+                } else {
+                    None
+                };
+                (live, reader)
             };
+
+            if let Some(reader) = reader_host {
+                reader.borrow_mut().teardown();
+            }
 
             if let Some(host) = live_host {
                 let interaction_state = host.borrow().snapshot_interaction_state();
@@ -2368,28 +2919,71 @@ impl BrowserWindowController {
                 st.tabs
                     .insert(id, LiveOrSuspendedTab::Suspended { interaction_state });
                 st.tab_manager.mark_suspended(id);
+                st.tab_manager.set_media_playing(id, false);
                 count += 1;
             }
         }
         count
     }
 
-    fn run_memory_sweep(&self) {
-        let due = {
+    fn run_memory_sweep(self: &Rc<Self>) {
+        let candidates: Vec<(TabId, Rc<RefCell<WebViewHost>>)> = {
             let st = self.state.borrow();
             if st.is_torn_down {
                 return;
             }
-            st.tab_manager.evaluate_suspensions(Instant::now())
+            st.tab_manager
+                .evaluate_suspensions(Instant::now())
+                .into_iter()
+                .filter_map(|id| match st.tabs.get(&id) {
+                    Some(LiveOrSuspendedTab::Live(h)) => Some((id, h.clone())),
+                    _ => None,
+                })
+                .collect()
         };
-        if due.is_empty() {
+        if candidates.is_empty() {
             return;
         }
-        let suspended = self.suspend_tab_ids(&due);
-        if suspended > 0 {
-            self.rebuild_tab_strip();
-            self.update_status_pill();
-            self.notify_internal_pages_state_changed();
+
+        for (tab_id, host) in candidates {
+            let weak = Rc::downgrade(self);
+            host.borrow().request_media_playback_state(move |playing| {
+                let Some(ctrl) = weak.upgrade() else {
+                    return;
+                };
+                let (should_suspend, media_changed) = {
+                    let mut st = ctrl.state.borrow_mut();
+                    if st.is_torn_down {
+                        return;
+                    }
+                    let changed = st
+                        .tab_manager
+                        .set_media_playing(tab_id, playing)
+                        .unwrap_or(false);
+                    let Some(rec) = st.tab_manager.get(tab_id) else {
+                        return;
+                    };
+                    let eligible = !st.tab_manager.is_visible_tab(tab_id)
+                        && !rec.is_pinned
+                        && rec.lifecycle != TabLifecycle::Suspended
+                        && (!playing || rec.is_muted);
+                    (eligible, changed)
+                };
+
+                if should_suspend {
+                    let suspended = ctrl.suspend_tab_ids(&[tab_id]);
+                    if suspended > 0 {
+                        ctrl.rebuild_tab_strip();
+                        ctrl.update_status_pill();
+                        ctrl.notify_internal_pages_state_changed();
+                        return;
+                    }
+                }
+                if media_changed {
+                    ctrl.rebuild_tab_strip();
+                    ctrl.notify_internal_pages_state_changed();
+                }
+            });
         }
     }
 
@@ -2548,6 +3142,22 @@ impl BrowserWindowController {
             WebViewEvent::InternalAction(payload) => {
                 self.handle_internal_action(&payload);
             }
+            WebViewEvent::ReaderAction(payload) => {
+                self.handle_reader_action(tab_id, &payload);
+            }
+            WebViewEvent::ClientAction(payload) => {
+                self.handle_client_action(tab_id, &payload);
+            }
+            WebViewEvent::NavigationStarted => {
+                let had_reader = self.state.borrow().reader_hosts.contains_key(&tab_id);
+                if had_reader {
+                    self.exit_reader_mode(tab_id);
+                }
+                let mut st = self.state.borrow_mut();
+                if st.hints_active_tab == Some(tab_id) {
+                    st.hints_active_tab = None;
+                }
+            }
             WebViewEvent::FullscreenChanged(in_fullscreen) => {
                 if !in_fullscreen {
                     self.layout_views();
@@ -2588,6 +3198,332 @@ impl BrowserWindowController {
             WebViewEvent::DownloadStarted(download) => {
                 self.services.downloads.attach_download(download);
                 self.show_status_toast("DOWNLOADING…".to_string());
+            }
+        }
+    }
+
+    fn handle_reader_webview_event(self: &Rc<Self>, tab_id: TabId, event: WebViewEvent) {
+        if self.state.borrow().is_torn_down {
+            return;
+        }
+        match event {
+            WebViewEvent::ReaderAction(payload) => {
+                self.handle_reader_action(tab_id, &payload);
+            }
+            WebViewEvent::ClientAction(payload) => {
+                self.handle_client_action(tab_id, &payload);
+            }
+            WebViewEvent::OpenInNewTab { url, background } => {
+                if is_safe_reader_url(&url) {
+                    let ephemeral = self
+                        .state
+                        .borrow()
+                        .tab_manager
+                        .get(tab_id)
+                        .map(|t| t.is_ephemeral)
+                        .unwrap_or(false);
+                    self.open_tab(&url, ephemeral, !background);
+                }
+            }
+            WebViewEvent::FullscreenChanged(false) => {
+                self.layout_views();
+                self.bring_overlays_to_front();
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_reader_action(self: &Rc<Self>, tab_id: TabId, payload: &str) {
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(payload) else {
+            return;
+        };
+        let Some(action) = val.get("action").and_then(|v| v.as_str()) else {
+            return;
+        };
+        match action {
+            "reader_exit" => {
+                if self.exit_reader_mode(tab_id) {
+                    self.show_status_toast("READER OFF".to_string());
+                }
+            }
+            "reader_navigate" => {
+                let Some(url) = val.get("url").and_then(|v| v.as_str()) else {
+                    return;
+                };
+                if !is_safe_reader_url(url) {
+                    return;
+                }
+                let background = val
+                    .get("background")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if background {
+                    let ephemeral = self
+                        .state
+                        .borrow()
+                        .tab_manager
+                        .get(tab_id)
+                        .map(|t| t.is_ephemeral)
+                        .unwrap_or(false);
+                    self.open_tab(url, ephemeral, false);
+                } else {
+                    self.navigate_tab(tab_id, url);
+                }
+            }
+            "toggle_theme" => {
+                self.handle_command(Command::ToggleTheme);
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_client_action(self: &Rc<Self>, tab_id: TabId, payload: &str) {
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(payload) else {
+            return;
+        };
+        let Some(action) = val.get("action").and_then(|v| v.as_str()) else {
+            return;
+        };
+
+        match action {
+            "reader_extracted" => {
+                let ok = val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                let doc_val = val.get("document");
+                if !ok {
+                    self.show_status_toast("NO ARTICLE FOUND".to_string());
+                    return;
+                }
+                let Some(doc_val) = doc_val else {
+                    self.show_status_toast("NO ARTICLE FOUND".to_string());
+                    return;
+                };
+                let tab_is_live = {
+                    let st = self.state.borrow();
+                    matches!(st.tabs.get(&tab_id), Some(LiveOrSuspendedTab::Live(_)))
+                        && st.tab_manager.get(tab_id).is_some()
+                };
+                if !tab_is_live {
+                    return;
+                }
+                let Ok(doc_json) = serde_json::to_string(doc_val) else {
+                    self.show_status_toast("NO ARTICLE FOUND".to_string());
+                    return;
+                };
+                match parse_reader_document(&doc_json) {
+                    Ok(doc) => {
+                        let theme = self.services.config.borrow().theme;
+                        let html = render_reader_folio(&doc, theme);
+                        let reader_host = self.create_reader_webview(tab_id);
+                        reader_host
+                            .borrow()
+                            .load_html_string(&html, READER_BASE_URL);
+
+                        let old_reader = {
+                            let mut st = self.state.borrow_mut();
+                            if st.is_torn_down {
+                                Some(reader_host)
+                            } else {
+                                st.reader_hosts.insert(tab_id, reader_host)
+                            }
+                        };
+                        if let Some(old) = old_reader {
+                            old.borrow_mut().teardown();
+                        }
+                        if self.state.borrow().is_torn_down {
+                            return;
+                        }
+
+                        self.sync_visible_webviews();
+                        self.layout_views();
+                        self.bring_overlays_to_front();
+                        if self.state.borrow().tab_manager.active_id() == Some(tab_id) {
+                            self.focus_active_webview();
+                        }
+                        self.rebuild_tab_strip();
+                        self.notify_internal_pages_state_changed();
+                        self.show_status_toast("READER ON".to_string());
+                    }
+                    Err(_) => {
+                        self.show_status_toast("NO ARTICLE FOUND".to_string());
+                    }
+                }
+            }
+            "hint_state" => {
+                let active = val.get("active").and_then(|v| v.as_bool()).unwrap_or(false);
+                let mut st = self.state.borrow_mut();
+                if active {
+                    st.hints_active_tab = Some(tab_id);
+                } else if st.hints_active_tab == Some(tab_id) {
+                    st.hints_active_tab = None;
+                }
+            }
+            "hint_open_tab" => {
+                if let Some(url) = val.get("url").and_then(|v| v.as_str()) {
+                    if is_safe_reader_url(url) || is_internal_url(url) {
+                        let background = val
+                            .get("background")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        let ephemeral = self
+                            .state
+                            .borrow()
+                            .tab_manager
+                            .get(tab_id)
+                            .map(|t| t.is_ephemeral)
+                            .unwrap_or(false);
+                        self.open_tab(url, ephemeral, !background);
+                    }
+                }
+            }
+            "hint_copy" => {
+                if let Some(url) = val.get("url").and_then(|v| v.as_str()) {
+                    let pb = NSPasteboard::generalPasteboard();
+                    pb.clearContents();
+                    let _ = pb.setString_forType(&NSString::from_str(url), unsafe {
+                        NSPasteboardTypeString
+                    });
+                    self.show_status_toast("LINK COPIED".to_string());
+                }
+            }
+            "hint_toast" => {
+                if let Some(msg) = val.get("message").and_then(|v| v.as_str()) {
+                    let trimmed = msg.trim();
+                    if !trimmed.is_empty() {
+                        self.show_status_toast(trimmed.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn exit_reader_mode(&self, tab_id: TabId) -> bool {
+        let reader_host = {
+            let mut st = self.state.borrow_mut();
+            let host = st.reader_hosts.remove(&tab_id);
+            if host.is_some() && st.hints_active_tab == Some(tab_id) {
+                st.hints_active_tab = None;
+            }
+            host
+        };
+        let Some(reader_host) = reader_host else {
+            return false;
+        };
+        reader_host.borrow_mut().teardown();
+        self.sync_visible_webviews();
+        self.layout_views();
+        self.bring_overlays_to_front();
+        self.rebuild_tab_strip();
+        self.notify_internal_pages_state_changed();
+        if self.state.borrow().tab_manager.active_id() == Some(tab_id) {
+            self.focus_active_webview();
+        }
+        true
+    }
+
+    fn dismiss_link_hints(&self) {
+        let target_host = {
+            let mut st = self.state.borrow_mut();
+            let Some(tab_id) = st.hints_active_tab.take() else {
+                return;
+            };
+            if let Some(reader) = st.reader_hosts.get(&tab_id) {
+                Some(reader.clone())
+            } else {
+                match st.tabs.get(&tab_id) {
+                    Some(LiveOrSuspendedTab::Live(h)) => Some(h.clone()),
+                    _ => None,
+                }
+            }
+        };
+        if let Some(host) = target_host {
+            host.borrow().evaluate_js_in_client_world(
+                "window.__drieiceHints && window.__drieiceHints.dismiss();",
+            );
+        }
+    }
+
+    fn toggle_mute_tab(self: &Rc<Self>, id: TabId) {
+        let (muted, host) = {
+            let mut st = self.state.borrow_mut();
+            let Some(new_muted) = st.tab_manager.toggle_mute(id) else {
+                return;
+            };
+            let host = match st.tabs.get(&id) {
+                Some(LiveOrSuspendedTab::Live(h)) => Some(h.clone()),
+                _ => None,
+            };
+            (new_muted, host)
+        };
+        if let Some(host) = host {
+            host.borrow().set_muted(muted);
+        }
+        self.rebuild_tab_strip();
+        self.notify_internal_pages_state_changed();
+        self.show_status_toast(if muted {
+            "TAB MUTED".to_string()
+        } else {
+            "TAB UNMUTED".to_string()
+        });
+    }
+
+    fn focus_split_pane(&self, pane: SplitPane) {
+        self.dismiss_link_hints();
+        let focused = self.state.borrow_mut().tab_manager.focus_split_pane(pane);
+        if focused.is_some() {
+            self.update_split_focus_colors();
+            self.sync_chrome_for_active_tab();
+            self.rebuild_tab_strip();
+            self.persist_session();
+            self.notify_internal_pages_state_changed();
+        }
+    }
+
+    fn on_split_divider_dragged(&self, ratio: f64) {
+        {
+            let mut st = self.state.borrow_mut();
+            if st.is_torn_down {
+                return;
+            }
+            st.tab_manager.set_split_ratio(ratio);
+        }
+        self.layout_views();
+    }
+
+    fn on_split_divider_reset(&self) {
+        {
+            let mut st = self.state.borrow_mut();
+            if st.is_torn_down {
+                return;
+            }
+            st.tab_manager.set_split_ratio(0.5);
+        }
+        self.layout_views();
+        self.persist_session();
+    }
+
+    fn update_split_focus_colors(&self) {
+        let theme = self.services.config.borrow().theme;
+        let focused_pane = self
+            .state
+            .borrow()
+            .tab_manager
+            .split_state()
+            .map(|s| s.focused_pane);
+        let p = EditorialPalette::for_theme(theme);
+        self.ui.split_divider.set_hairline_color(&p.rule_strong);
+        match focused_pane {
+            Some(SplitPane::Left) => {
+                self.ui.split_focus_left.setFillColor(&p.accent_cobalt);
+                self.ui.split_focus_right.setFillColor(&p.rule_hairline);
+            }
+            Some(SplitPane::Right) => {
+                self.ui.split_focus_left.setFillColor(&p.rule_hairline);
+                self.ui.split_focus_right.setFillColor(&p.accent_cobalt);
+            }
+            None => {
+                self.ui.split_focus_left.setFillColor(&p.rule_hairline);
+                self.ui.split_focus_right.setFillColor(&p.rule_hairline);
             }
         }
     }
@@ -2655,6 +3591,87 @@ impl BrowserWindowController {
             "toggle_zen" => self.handle_command(Command::ToggleChrome),
             "new_private_tab" => self.handle_command(Command::NewPrivateTab),
             "open_system" => self.handle_command(Command::OpenSystemLedger),
+            "open_settings" => self.handle_command(Command::OpenSettings),
+            "toggle_mute" => {
+                if let Some(id) = val.get("id").and_then(|v| v.as_u64()) {
+                    self.toggle_mute_tab(TabId(id));
+                }
+            }
+            "save_settings" => {
+                let Some(incoming) = val.get("config") else {
+                    return;
+                };
+                let merged_cfg: Option<BrowserConfig> = {
+                    let existing = self.services.config.borrow().clone();
+                    match (serde_json::to_value(&existing), incoming.as_object()) {
+                        (Ok(serde_json::Value::Object(mut base)), Some(patch)) => {
+                            for (k, v) in patch {
+                                base.insert(k.clone(), v.clone());
+                            }
+                            serde_json::from_value::<BrowserConfig>(serde_json::Value::Object(base))
+                                .ok()
+                        }
+                        _ => serde_json::from_value::<BrowserConfig>(incoming.clone()).ok(),
+                    }
+                };
+                let Some(parsed) = merged_cfg else {
+                    return;
+                };
+                let sanitized = parsed.sanitized();
+                let (theme_changed, next_theme, max_warm, idle_secs, blocker_enabled) = {
+                    let mut cfg_guard = self.services.config.borrow_mut();
+                    let old_theme = cfg_guard.theme;
+                    *cfg_guard = sanitized.clone();
+                    (
+                        old_theme != sanitized.theme,
+                        sanitized.theme,
+                        sanitized.max_warm_tabs,
+                        sanitized.idle_suspend_secs,
+                        sanitized.blocker_enabled,
+                    )
+                };
+                let _ = sanitized.save();
+                {
+                    let mut st = self.state.borrow_mut();
+                    st.tab_manager.set_limits(max_warm, idle_secs);
+                    st.tab_manager.set_default_shield_enabled(blocker_enabled);
+                }
+                if theme_changed {
+                    (self.services.on_broadcast_theme)(next_theme);
+                }
+                self.layout_views();
+                self.rebuild_tab_strip();
+                (self.services.on_broadcast_state)();
+                self.show_status_toast("SETTINGS SAVED".to_string());
+            }
+            "reset_settings" => {
+                let defaults = BrowserConfig::default().sanitized();
+                let (theme_changed, next_theme, max_warm, idle_secs, blocker_enabled) = {
+                    let mut cfg_guard = self.services.config.borrow_mut();
+                    let old_theme = cfg_guard.theme;
+                    *cfg_guard = defaults.clone();
+                    (
+                        old_theme != defaults.theme,
+                        defaults.theme,
+                        defaults.max_warm_tabs,
+                        defaults.idle_suspend_secs,
+                        defaults.blocker_enabled,
+                    )
+                };
+                let _ = defaults.save();
+                {
+                    let mut st = self.state.borrow_mut();
+                    st.tab_manager.set_limits(max_warm, idle_secs);
+                    st.tab_manager.set_default_shield_enabled(blocker_enabled);
+                }
+                if theme_changed {
+                    (self.services.on_broadcast_theme)(next_theme);
+                }
+                self.layout_views();
+                self.rebuild_tab_strip();
+                (self.services.on_broadcast_state)();
+                self.show_status_toast("DEFAULTS RESTORED".to_string());
+            }
             "check_updates" => self.handle_command(Command::CheckForUpdates),
             "install_update" => self.handle_command(Command::InstallUpdate),
             "reveal_download" => {
@@ -2711,6 +3728,10 @@ impl BrowserWindowController {
     }
 
     fn focus_omnibar(&self) {
+        self.dismiss_link_hints();
+        if self.ui.omnibar.currentEditor().is_some() {
+            let _ = self.ui.window.makeFirstResponder(None);
+        }
         let theme = self.services.config.borrow().theme;
         let (full_url, needs_layout) = {
             let mut st = self.state.borrow_mut();
@@ -2741,9 +3762,11 @@ impl BrowserWindowController {
         let p = EditorialPalette::for_theme(theme);
         self.apply_omnibar_border(&p, true);
 
-        self.ui
-            .omnibar
-            .setStringValue(&NSString::from_str(&full_url));
+        if self.ui.omnibar.currentEditor().is_none() {
+            self.ui
+                .omnibar
+                .setStringValue(&NSString::from_str(&full_url));
+        }
         let _ = self.ui.window.makeFirstResponder(Some(&self.ui.omnibar));
         unsafe {
             self.ui.omnibar.selectText(None);
@@ -2751,37 +3774,13 @@ impl BrowserWindowController {
     }
 
     fn on_omnibar_begin_editing(&self) {
+        // NEVER mutate `omnibar.setStringValue` or call `selectText:` here: AppKit fires
+        // `controlTextDidBeginEditing:` synchronously inside `-[NSTextView _insertText:replacementRange:]`,
+        // where replacing text storage corrupts `NSMutableRLEArray` and crashes layout.
         let theme = self.services.config.borrow().theme;
-        let (full_url, was_editing) = {
-            let mut st = self.state.borrow_mut();
-            let was = st.omnibar_editing;
-            st.omnibar_editing = true;
-            let url = st
-                .tab_manager
-                .active_tab()
-                .map(|t| {
-                    if t.url.eq_ignore_ascii_case("about:blank") || is_newtab_url(&t.url) {
-                        String::new()
-                    } else {
-                        t.url.clone()
-                    }
-                })
-                .unwrap_or_default();
-            (url, was)
-        };
+        self.state.borrow_mut().omnibar_editing = true;
         let p = EditorialPalette::for_theme(theme);
         self.apply_omnibar_border(&p, true);
-        if !was_editing && !full_url.is_empty() {
-            let current = self.ui.omnibar.stringValue().to_string();
-            if current != full_url {
-                self.ui
-                    .omnibar
-                    .setStringValue(&NSString::from_str(&full_url));
-                unsafe {
-                    self.ui.omnibar.selectText(None);
-                }
-            }
-        }
     }
 
     fn on_omnibar_text_changed(&self) {
@@ -2806,7 +3805,7 @@ impl BrowserWindowController {
         self.refresh_autocomplete(&raw);
     }
 
-    fn on_omnibar_end_editing(&self) {
+    fn on_omnibar_end_editing(self: &Rc<Self>) {
         let theme = self.services.config.borrow().theme;
         let (needs_layout, had_badge) = {
             let mut st = self.state.borrow_mut();
@@ -2824,7 +3823,21 @@ impl BrowserWindowController {
         self.dismiss_autocomplete();
         let p = EditorialPalette::for_theme(theme);
         self.apply_omnibar_border(&p, false);
-        self.sync_omnibar_text();
+        if self.ui.omnibar.currentEditor().is_some() {
+            let weak = Rc::downgrade(self);
+            let block = RcBlock::new(move |_timer: NonNull<NSTimer>| {
+                if let Some(ctrl) = weak.upgrade() {
+                    if !ctrl.state.borrow().is_torn_down {
+                        ctrl.sync_omnibar_text();
+                    }
+                }
+            });
+            let _ = unsafe {
+                NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.0, false, &block)
+            };
+        } else {
+            self.sync_omnibar_text();
+        }
         if had_badge {
             self.update_status_pill();
         }
@@ -2966,13 +3979,16 @@ impl BrowserWindowController {
         }
         let p = EditorialPalette::for_theme(theme);
         self.apply_omnibar_border(&p, false);
+        self.focus_active_webview();
+        if self.ui.omnibar.currentEditor().is_some() {
+            let _ = self.ui.window.makeFirstResponder(None);
+        }
         if let Some(url) = maybe_url {
             self.navigate_active_tab(&url);
         }
         self.layout_views();
         self.sync_omnibar_text();
         self.update_status_pill();
-        self.focus_active_webview();
     }
 
     fn rebuild_autocomplete_rows(&self) {
@@ -3135,25 +4151,6 @@ impl BrowserWindowController {
                     self.dismiss_autocomplete();
                     let raw = self.ui.omnibar.stringValue().to_string();
                     let theme = self.services.config.borrow().theme;
-                    if !raw.trim().is_empty() {
-                        let resolved = {
-                            let cfg = self.services.config.borrow();
-                            resolve_input_with_engines(
-                                &raw,
-                                &cfg.search_engine_template,
-                                &cfg.search_engines,
-                            )
-                        };
-                        let active_id = self.state.borrow().tab_manager.active_id();
-                        if let (Some(id), Some(host)) = (active_id, self.active_live_host()) {
-                            self.state.borrow_mut().tab_manager.update_metadata(
-                                id,
-                                None,
-                                Some(resolved.clone()),
-                            );
-                            host.borrow().load_url(&resolved);
-                        }
-                    }
                     {
                         let mut st = self.state.borrow_mut();
                         st.omnibar_editing = false;
@@ -3164,10 +4161,24 @@ impl BrowserWindowController {
                     }
                     let p = EditorialPalette::for_theme(theme);
                     self.apply_omnibar_border(&p, false);
+                    self.focus_active_webview();
+                    if self.ui.omnibar.currentEditor().is_some() {
+                        let _ = self.ui.window.makeFirstResponder(None);
+                    }
+                    if !raw.trim().is_empty() {
+                        let resolved = {
+                            let cfg = self.services.config.borrow();
+                            resolve_input_with_engines(
+                                &raw,
+                                &cfg.search_engine_template,
+                                &cfg.search_engines,
+                            )
+                        };
+                        self.navigate_active_tab(&resolved);
+                    }
                     self.layout_views();
                     self.sync_omnibar_text();
                     self.update_status_pill();
-                    self.focus_active_webview();
                     return true;
                 }
                 if cmd == sel!(cancelOperation:) {
@@ -3183,10 +4194,13 @@ impl BrowserWindowController {
                     }
                     let p = EditorialPalette::for_theme(theme);
                     self.apply_omnibar_border(&p, false);
+                    self.focus_active_webview();
+                    if self.ui.omnibar.currentEditor().is_some() {
+                        let _ = self.ui.window.makeFirstResponder(None);
+                    }
                     self.layout_views();
                     self.sync_omnibar_text();
                     self.update_status_pill();
-                    self.focus_active_webview();
                     return true;
                 }
                 false
@@ -3232,6 +4246,7 @@ impl BrowserWindowController {
     }
 
     fn show_find_bar(&self) {
+        self.dismiss_link_hints();
         self.state.borrow_mut().find_visible = true;
         self.ui.find_bar.setHidden(false);
         self.layout_views();
@@ -3255,7 +4270,7 @@ impl BrowserWindowController {
         };
         if was_visible {
             self.ui.find_bar.setHidden(true);
-            if let Some(host) = self.active_live_host() {
+            if let Some(host) = self.active_visible_host() {
                 host.borrow().clear_find();
             }
             if refocus_web {
@@ -3270,7 +4285,7 @@ impl BrowserWindowController {
 
     fn run_find(&self, backwards: bool) {
         let query = self.ui.find_field.stringValue().to_string();
-        if let Some(host) = self.active_live_host() {
+        if let Some(host) = self.active_visible_host() {
             if query.is_empty() {
                 host.borrow().clear_find();
             } else {
@@ -3280,12 +4295,18 @@ impl BrowserWindowController {
     }
 
     fn show_switcher(&self) {
+        self.dismiss_link_hints();
+        if self.ui.switcher_field.currentEditor().is_some() {
+            let _ = self.ui.window.makeFirstResponder(None);
+        }
         {
             let mut st = self.state.borrow_mut();
             st.switcher_visible = true;
             st.switcher_selected = 0;
         }
-        self.ui.switcher_field.setStringValue(&NSString::from_str(""));
+        if self.ui.switcher_field.currentEditor().is_none() {
+            self.ui.switcher_field.setStringValue(&NSString::from_str(""));
+        }
         self.refresh_switcher_items("");
         self.ui.switcher_container.setHidden(false);
         self.layout_views();
@@ -3343,6 +4364,7 @@ impl BrowserWindowController {
                     items.push(SwitcherItem::Action(Command::InstallUpdate));
                 }
             }
+            let split_state = st.tab_manager.split_state();
             for (idx, tab) in st.tab_manager.tabs().iter().enumerate() {
                 let subtitle = display_url(&tab.url);
                 let matches = q.is_empty()
@@ -3354,6 +4376,14 @@ impl BrowserWindowController {
                     let mut badges = Vec::new();
                     if tab.is_ephemeral {
                         badges.push("PRIV");
+                    }
+                    if split_state.and_then(|s| s.pane_for(tab.id)).is_some() {
+                        badges.push("SPLIT");
+                    }
+                    if tab.is_muted {
+                        badges.push("MUTED");
+                    } else if tab.is_playing_media {
+                        badges.push("AUDIO");
                     }
                     if tab.lifecycle == TabLifecycle::Suspended {
                         badges.push("ZZZ");
@@ -3644,17 +4674,19 @@ impl BrowserWindowController {
         st.switcher_visible
             || st.find_visible
             || st.autocomplete_visible
+            || st.hints_active_tab.is_some()
             || (st.zen_mode && st.zen_omnibar_temp)
     }
 
     fn handle_escape(&self) {
         let theme = self.services.config.borrow().theme;
-        let (switcher, find, autocomplete, zen_temp) = {
+        let (switcher, find, autocomplete, hints_active, zen_temp) = {
             let st = self.state.borrow();
             (
                 st.switcher_visible,
                 st.find_visible,
                 st.autocomplete_visible,
+                st.hints_active_tab.is_some(),
                 st.zen_mode && st.zen_omnibar_temp,
             )
         };
@@ -3665,6 +4697,8 @@ impl BrowserWindowController {
             self.dismiss_autocomplete();
         } else if find {
             self.dismiss_find_bar();
+        } else if hints_active {
+            self.dismiss_link_hints();
         } else if zen_temp {
             {
                 let mut st = self.state.borrow_mut();
@@ -3674,10 +4708,13 @@ impl BrowserWindowController {
             }
             let p = EditorialPalette::for_theme(theme);
             self.apply_omnibar_border(&p, false);
+            self.focus_active_webview();
+            if self.ui.omnibar.currentEditor().is_some() {
+                let _ = self.ui.window.makeFirstResponder(None);
+            }
             self.layout_views();
             self.sync_omnibar_text();
             self.update_status_pill();
-            self.focus_active_webview();
         }
     }
 
@@ -3805,6 +4842,9 @@ impl BrowserWindowController {
     }
 
     fn sync_omnibar_text(&self) {
+        if self.ui.omnibar.currentEditor().is_some() {
+            return;
+        }
         let (editing, formatted) = {
             let st = self.state.borrow();
             if st.omnibar_editing {
@@ -3857,12 +4897,13 @@ impl BrowserWindowController {
 
     fn rebuild_tab_strip(&self) {
         let theme = self.services.config.borrow().theme;
-        let (tabs, active_id, old_views) = {
+        let (tabs, active_id, split_state, old_views) = {
             let mut st = self.state.borrow_mut();
             let old = std::mem::take(&mut st.tab_strip_subviews);
             let tabs = st.tab_manager.tabs().to_vec();
             let active = st.tab_manager.active_id();
-            (tabs, active, old)
+            let split = st.tab_manager.split_state();
+            (tabs, active, split, old)
         };
 
         for v in old_views {
@@ -3976,6 +5017,8 @@ impl BrowserWindowController {
         for (i, tab) in tabs.iter().enumerate().take(end_idx).skip(start_idx) {
             let is_active = Some(tab.id) == active_id;
             let is_suspended = tab.lifecycle == TabLifecycle::Suspended;
+            let split_pane = split_state.and_then(|s| s.pane_for(tab.id));
+            let is_split_companion = split_pane.is_some() && !is_active;
 
             // Flush edge-to-edge 0px cell resting on top of the 1px bottom rule
             let cell = make_custom_box(
@@ -3991,8 +5034,8 @@ impl BrowserWindowController {
                 cell.setFillColor(&p.bg_base);
             }
 
-            // Crisp 2px top electric cobalt rule on active tab
-            if is_active {
+            // Crisp 2px top rule: electric cobalt for focused/active tab, rule_strong for split companion
+            if is_active || is_split_companion {
                 let top_rule = make_custom_box(
                     self.mtm,
                     NSRect::new(
@@ -4001,7 +5044,11 @@ impl BrowserWindowController {
                     ),
                 );
                 top_rule.setBorderWidth(0.0);
-                top_rule.setFillColor(&p.accent_cobalt);
+                if is_active {
+                    top_rule.setFillColor(&p.accent_cobalt);
+                } else {
+                    top_rule.setFillColor(&p.rule_strong);
+                }
                 cell.addSubview(&top_rule);
             }
 
@@ -4033,8 +5080,49 @@ impl BrowserWindowController {
 
             let mut content_x = 30.0;
 
+            // Dual-Folio Split View [L] / [R] badge
+            if let Some(pane) = split_pane {
+                if tab_w >= 104.0 {
+                    let split_w = 22.0;
+                    let split_box = make_custom_box(
+                        self.mtm,
+                        NSRect::new(NSPoint::new(content_x, 6.0), NSSize::new(split_w, 16.0)),
+                    );
+                    split_box.setBorderWidth(1.0);
+                    split_box.setBorderColor(if is_active {
+                        &p.accent_cobalt
+                    } else {
+                        &p.rule_strong
+                    });
+                    split_box.setFillColor(&p.bg_paper);
+                    let pane_label = match pane {
+                        SplitPane::Left => "L",
+                        SplitPane::Right => "R",
+                    };
+                    let split_lbl = make_attributed_label(
+                        self.mtm,
+                        &tracked_label_aligned(
+                            pane_label,
+                            &badge_font,
+                            if is_active {
+                                &p.accent_cobalt
+                            } else {
+                                &p.ink_primary
+                            },
+                            0.6,
+                            NSTextAlignment::Center,
+                            NSLineBreakMode::ByClipping,
+                        ),
+                        NSRect::new(NSPoint::new(0.0, 1.0), NSSize::new(split_w, 14.0)),
+                    );
+                    split_box.addSubview(&split_lbl);
+                    cell.addSubview(&split_box);
+                    content_x += split_w + 5.0;
+                }
+            }
+
             // Archival [PIN] badge for pinned tabs
-            if tab.is_pinned && tab_w >= 112.0 {
+            if tab.is_pinned && tab_w >= 112.0 && content_x + 34.0 + 48.0 < tab_w {
                 let pin_w = 34.0;
                 let pin_box = make_custom_box(
                     self.mtm,
@@ -4061,7 +5149,7 @@ impl BrowserWindowController {
             }
 
             // Sharp inverted [PRIV] badge for ephemeral tabs
-            if tab.is_ephemeral && tab_w >= 118.0 {
+            if tab.is_ephemeral && tab_w >= 118.0 && content_x + 40.0 + 48.0 < tab_w {
                 let priv_w = 40.0;
                 let priv_box = make_custom_box(
                     self.mtm,
@@ -4087,14 +5175,21 @@ impl BrowserWindowController {
             }
 
             let close_w = 22.0;
-            let zzz_w = if is_suspended && tab_w >= 120.0 { 38.0 } else { 0.0 };
-            let title_w = (tab_w - content_x - close_w - zzz_w - 4.0).max(16.0);
+            let show_audio = (tab.is_playing_media || tab.is_muted) && tab_w >= 116.0;
+            let audio_w = if show_audio { 48.0 } else { 0.0 };
+            let audio_reserve = if show_audio { audio_w + 4.0 } else { 0.0 };
+            let zzz_w = if is_suspended && !show_audio && tab_w >= 120.0 {
+                38.0
+            } else {
+                0.0
+            };
+            let title_w = (tab_w - content_x - close_w - audio_reserve - zzz_w - 4.0).max(16.0);
 
             let title_text = tab.title.clone();
 
             let title_attr = if is_suspended {
                 tracked_label(&title_text, &suspended_font, &p.ink_muted, 0.1)
-            } else if is_active {
+            } else if is_active || is_split_companion {
                 tracked_label(&title_text, &active_font, &p.ink_primary, 0.0)
             } else {
                 tracked_label(&title_text, &regular_font, &p.ink_muted, 0.0)
@@ -4127,7 +5222,7 @@ impl BrowserWindowController {
                 cell.addSubview(&zzz_lbl);
             }
 
-            // Full-cell transparent select button (excluding close button area)
+            // Full-cell transparent select button (excluding clickable audio badge & close button)
             let select_btn = unsafe {
                 NSButton::buttonWithTitle_target_action(
                     &NSString::from_str(""),
@@ -4140,9 +5235,65 @@ impl BrowserWindowController {
             select_btn.setTag(tab.id.0 as isize);
             select_btn.setFrame(NSRect::new(
                 NSPoint::new(0.0, 0.0),
-                NSSize::new((tab_w - close_w).max(12.0), TAB_STRIP_HEIGHT - 1.0),
+                NSSize::new((tab_w - close_w - audio_reserve).max(12.0), TAB_STRIP_HEIGHT - 1.0),
             ));
             cell.addSubview(&select_btn);
+
+            // Clickable [AUDIO] / [MUTED] badge right before "×" (toggles mute without switching tab)
+            if show_audio {
+                let audio_x = tab_w - close_w - audio_w - 3.0;
+                let audio_box = make_custom_box(
+                    self.mtm,
+                    NSRect::new(NSPoint::new(audio_x, 6.0), NSSize::new(audio_w, 16.0)),
+                );
+                audio_box.setBorderWidth(1.0);
+                if tab.is_muted {
+                    audio_box.setBorderColor(&p.ink_muted);
+                    audio_box.setFillColor(&p.bg_recessed);
+                } else {
+                    audio_box.setBorderColor(&p.accent_cobalt);
+                    audio_box.setFillColor(&p.bg_paper);
+                }
+                let audio_lbl = make_attributed_label(
+                    self.mtm,
+                    &tracked_label_aligned(
+                        if tab.is_muted { "MUTED" } else { "AUDIO" },
+                        &badge_font,
+                        if tab.is_muted {
+                            &p.ink_muted
+                        } else {
+                            &p.accent_cobalt
+                        },
+                        0.6,
+                        NSTextAlignment::Center,
+                        NSLineBreakMode::ByClipping,
+                    ),
+                    NSRect::new(NSPoint::new(0.0, 1.0), NSSize::new(audio_w, 14.0)),
+                );
+                audio_box.addSubview(&audio_lbl);
+                cell.addSubview(&audio_box);
+
+                let audio_btn = unsafe {
+                    NSButton::buttonWithTitle_target_action(
+                        &NSString::from_str(""),
+                        Some(&*self.delegate),
+                        Some(sel!(onToggleMuteTab:)),
+                        self.mtm,
+                    )
+                };
+                audio_btn.setBordered(false);
+                audio_btn.setTag(tab.id.0 as isize);
+                audio_btn.setToolTip(Some(&NSString::from_str(if tab.is_muted {
+                    "Unmute Tab (⌘M)"
+                } else {
+                    "Mute Tab (⌘M)"
+                })));
+                audio_btn.setFrame(NSRect::new(
+                    NSPoint::new(audio_x, 2.0),
+                    NSSize::new(audio_w, TAB_STRIP_HEIGHT - 4.0),
+                ));
+                cell.addSubview(&audio_btn);
+            }
 
             // Close button "×"
             let close_btn = unsafe {
@@ -4339,11 +5490,53 @@ impl BrowserWindowController {
             NSSize::new(w, web_h),
         ));
 
-        if let Some(host) = self.active_live_host() {
-            host.borrow().web_view().setFrame(NSRect::new(
-                NSPoint::new(0.0, 0.0),
-                NSSize::new(w, web_h),
+        let split_opt = self.state.borrow().tab_manager.split_state();
+        if let Some(split) = split_opt {
+            let left_w = ((w - 1.0) * split.ratio)
+                .round()
+                .clamp(160.0, (w - 161.0).max(160.0));
+            let right_w = (w - left_w - 1.0).max(0.0);
+            let pane_h = (web_h - 2.0).max(0.0);
+
+            if let Some(left_host) = self.visible_host_for_tab(split.left_id) {
+                left_host.borrow().web_view().setFrame(NSRect::new(
+                    NSPoint::new(0.0, 0.0),
+                    NSSize::new(left_w, pane_h),
+                ));
+            }
+            if let Some(right_host) = self.visible_host_for_tab(split.right_id) {
+                right_host.borrow().web_view().setFrame(NSRect::new(
+                    NSPoint::new(left_w + 1.0, 0.0),
+                    NSSize::new(right_w, pane_h),
+                ));
+            }
+
+            self.ui.split_divider.setHidden(false);
+            self.ui.split_divider.set_divider_frame(left_w, web_h);
+
+            self.ui.split_focus_left.setHidden(false);
+            self.ui.split_focus_left.setFrame(NSRect::new(
+                NSPoint::new(0.0, pane_h),
+                NSSize::new(left_w, 2.0),
             ));
+
+            self.ui.split_focus_right.setHidden(false);
+            self.ui.split_focus_right.setFrame(NSRect::new(
+                NSPoint::new(left_w + 1.0, pane_h),
+                NSSize::new(right_w, 2.0),
+            ));
+            self.update_split_focus_colors();
+        } else {
+            self.ui.split_divider.setHidden(true);
+            self.ui.split_focus_left.setHidden(true);
+            self.ui.split_focus_right.setHidden(true);
+
+            if let Some(host) = self.active_visible_host() {
+                host.borrow().web_view().setFrame(NSRect::new(
+                    NSPoint::new(0.0, 0.0),
+                    NSSize::new(w, web_h),
+                ));
+            }
         }
 
         // Inline Find Bar (flush top-right with 1px strong border)
@@ -4627,6 +5820,15 @@ impl BrowserWindowController {
     }
 
     fn bring_overlays_to_front(&self) {
+        self.ui.split_divider.removeFromSuperview();
+        self.ui.web_container.addSubview(&self.ui.split_divider);
+
+        self.ui.split_focus_left.removeFromSuperview();
+        self.ui.web_container.addSubview(&self.ui.split_focus_left);
+
+        self.ui.split_focus_right.removeFromSuperview();
+        self.ui.web_container.addSubview(&self.ui.split_focus_right);
+
         self.ui.find_bar.removeFromSuperview();
         self.ui.web_container.addSubview(&self.ui.find_bar);
 
@@ -4646,21 +5848,65 @@ impl BrowserWindowController {
         }
     }
 
-    fn set_tab_hidden(&self, id: TabId, hidden: bool) {
-        let host = {
+    fn visible_host_for_tab(&self, id: TabId) -> Option<Rc<RefCell<WebViewHost>>> {
+        let st = self.state.borrow();
+        if let Some(reader) = st.reader_hosts.get(&id) {
+            return Some(reader.clone());
+        }
+        match st.tabs.get(&id) {
+            Some(LiveOrSuspendedTab::Live(host)) => Some(host.clone()),
+            _ => None,
+        }
+    }
+
+    fn active_visible_host(&self) -> Option<Rc<RefCell<WebViewHost>>> {
+        let active_id = self.state.borrow().tab_manager.active_id()?;
+        self.visible_host_for_tab(active_id)
+    }
+
+    fn sync_visible_webviews(&self) {
+        let visibility: Vec<(TabId, bool)> = {
             let st = self.state.borrow();
-            match st.tabs.get(&id) {
+            st.tab_manager
+                .tabs()
+                .iter()
+                .map(|t| (t.id, st.tab_manager.is_visible_tab(t.id)))
+                .collect()
+        };
+        for (id, visible) in visibility {
+            self.set_tab_hidden(id, !visible);
+        }
+    }
+
+    fn set_tab_hidden(&self, id: TabId, hidden: bool) {
+        let (underlying, reader) = {
+            let st = self.state.borrow();
+            let underlying = match st.tabs.get(&id) {
                 Some(LiveOrSuspendedTab::Live(h)) => Some(h.clone()),
                 _ => None,
-            }
+            };
+            let reader = st.reader_hosts.get(&id).cloned();
+            (underlying, reader)
         };
-        if let Some(host) = host {
-            host.borrow().web_view().setHidden(hidden);
+        if hidden {
+            if let Some(h) = underlying {
+                h.borrow().web_view().setHidden(true);
+            }
+            if let Some(r) = reader {
+                r.borrow().web_view().setHidden(true);
+            }
+        } else if let Some(r) = reader {
+            if let Some(h) = underlying {
+                h.borrow().web_view().setHidden(true);
+            }
+            r.borrow().web_view().setHidden(false);
+        } else if let Some(h) = underlying {
+            h.borrow().web_view().setHidden(false);
         }
     }
 
     fn focus_active_webview(&self) {
-        if let Some(host) = self.active_live_host() {
+        if let Some(host) = self.active_visible_host() {
             let h = host.borrow();
             let _ = self.ui.window.makeFirstResponder(Some(h.web_view()));
         }
@@ -4669,6 +5915,11 @@ impl BrowserWindowController {
 
 fn is_internal_url(url: &str) -> bool {
     url.trim().to_ascii_lowercase().starts_with("drieice://")
+}
+
+fn is_http_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
 }
 
 fn is_newtab_url(url: &str) -> bool {
@@ -4691,9 +5942,20 @@ fn is_system_url(url: &str) -> bool {
     base == "drieice://system" || base == "drieice://system/"
 }
 
+fn is_settings_url(url: &str) -> bool {
+    let base = url
+        .trim()
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    base == "drieice://settings" || base == "drieice://settings/"
+}
+
 fn build_ui(
     mtm: MainThreadMarker,
     delegate: &WindowDelegateHandler,
+    controller_weak: Weak<BrowserWindowController>,
     initial_theme: ThemePreference,
 ) -> UiHandles {
     let p = EditorialPalette::for_theme(initial_theme);
@@ -4883,6 +6145,34 @@ fn build_ui(
         ),
     );
     root_view.addSubview(&web_container);
+
+    // 3b. Dual-Folio Split View divider & 2px top focus bars (hidden when not split)
+    let drag_weak = controller_weak.clone();
+    let reset_weak = controller_weak;
+    let split_divider = SplitDividerView::new(
+        mtm,
+        &p.rule_strong,
+        move |ratio| {
+            if let Some(ctrl) = drag_weak.upgrade() {
+                ctrl.on_split_divider_dragged(ratio);
+            }
+        },
+        move || {
+            if let Some(ctrl) = reset_weak.upgrade() {
+                ctrl.on_split_divider_reset();
+            }
+        },
+    );
+    split_divider.setHidden(true);
+    web_container.addSubview(&split_divider);
+
+    let split_focus_left = make_hairline(mtm, &p.accent_cobalt);
+    split_focus_left.setHidden(true);
+    web_container.addSubview(&split_focus_left);
+
+    let split_focus_right = make_hairline(mtm, &p.rule_hairline);
+    split_focus_right.setHidden(true);
+    web_container.addSubview(&split_focus_right);
 
     // 4. Inline Find-in-Page Bar (0px opaque Swiss cell, 1px solid rule_strong)
     let find_bar = make_custom_box(
@@ -5102,6 +6392,9 @@ fn build_ui(
         tab_strip,
         tab_strip_separator,
         web_container,
+        split_divider,
+        split_focus_left,
+        split_focus_right,
         find_bar,
         find_prefix,
         find_field,

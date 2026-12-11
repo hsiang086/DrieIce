@@ -6,3 +6,4 @@ pub mod keymap;
 pub mod updater;
 pub mod history;
 pub mod session;
+pub mod reader;

@@ -2,7 +2,7 @@
 
 ## Goal Description
 
-DrieIce proves that a daily-driver native macOS web browser in Rust (`AppKit` + `WKWebView`) can stay around **1 MB** (`1.07 MiB` stripped in `v0.2.0`) with a distinctive **Cyber-Classical Editorial** design, lossless tab suspension, compiled native WebKit content blocking, 16 `@engine` search bangs, local frecency history & autocomplete, pre-suspended session restore, native downloads & uploads, multi-window support, and a SHA-256 verified self-updater.
+DrieIce proves that a daily-driver native macOS web browser in Rust (`AppKit` + `WKWebView`) can stay around **1 MB** (`1.02 MiB` stripped / `1.05 MiB` signed in `v0.3.0`) with a distinctive **Cyber-Classical Editorial** design, Editorial Reader Mode, Keyboard Link Hints, Dual-Folio Split View, media-aware tab suspension & mute, Cyber-Classical Settings Folio, compiled native WebKit content blocking, 16 `@engine` search bangs, local frecency history & autocomplete, pre-suspended session restore, native downloads & uploads, multi-window support, and a SHA-256 verified self-updater.
 
 This roadmap tracks shipped milestones and charts the path through **`v1.0.0` (Zero-Compromise Daily Driver)**—doubling down on keyboard mastery, editorial reading, native privacy, and effortless distribution while enforcing strict binary-size (`< 1.2 MB`), RAM, and zero-telemetry guardrails.
 
@@ -14,8 +14,8 @@ This roadmap tracks shipped milestones and charts the path through **`v1.0.0` (Z
 flowchart LR
     V01["v0.1.0 Shipped (MVP + Editorial UI + Self-Updater)"]
     V02["v0.2.0 Shipped (Downloads, Uploads, History, Session Restore, Multi-Window)"]
-    V03["v0.3.0 Next Up (Editorial Reader Mode, Link Hints, Split Folio, Audio Guard)"]
-    V04["v0.4.0 Shield Pro & Folios (Filter Lists, Per-Site Allowlist, Tab Folios, Print/PDF)"]
+    V03["v0.3.0 Ready (Reader Mode, Link Hints, Split Folio, Audio Guard, Settings Folio)"]
+    V04["v0.4.0 Next Up (Filter Lists, Per-Site Allowlist, Tab Folios, Print/PDF)"]
     V10["v1.0.0 Distribution (Universal arm64+x86_64, Homebrew Cask, Perf CI Gate)"]
 
     V01 --> V02 --> V03 --> V04 --> V10
@@ -42,23 +42,21 @@ flowchart LR
 - **Pre-Suspended Session Restore**: Crash-safe atomic `~/.config/drieice/session.json` (strictly excluding ephemeral tabs) restoring only the active tab live while keeping all other restored tabs pre-suspended for instant startup.
 - **Multi-Window Support (`⌘N` / `⇧⌘W`)**: Cascaded multi-window `AppDelegate` sharing config, local history, download manager, and compiled `WKContentRuleList` across all windows.
 
+### `v0.3.0` — Cyber-Classical Reading, Keyboard Mastery & Settings Folio *(Ready for Release)*
+
+- **Engine & Footprint**: `1.02 MiB` stripped / `1.05 MiB` (`1,098,816` B) signed Mach-O binary (`< 1.2 MiB` with fat LTO), **61/61 tests** passing (48 lib + 13 bin), 0 clippy warnings, zero external network assets.
+- **Editorial Reader Mode (`⌥⌘R`)**: Local `WKContentWorld::defaultClientWorld` readability extractor (`public/scripts/reader.js`) emitting a structured JSON IR parsed/sanitized in pure Rust (`src/core/reader.rs`, capped at `2,000` blocks / `512 KB`, `http`/`https`-only URLs, strict CSP) and rendered into an isolated `drieice://reader` overlay (`Instrument Serif`, `Inter` 65ch/78ch measure, `JetBrains Mono` code blocks, font/measure/theme controls).
+- **Keyboard Link Hints (`⇧⌘F`)**: Idempotent `defaultClientWorld` module (`public/scripts/hints.js`) using 100% direct CSSOM styling (zero `<style>` tags for strict CSP immunity), prefix-free home-row badges (`sadfjklewcmpgh`), and `CLICK` / `BG TAB` / `COPY` modes.
+- **Dual-Folio Split View (`⌘\` / `⌥⌘\`)**: Side-by-side live `WKWebView` panes with a draggable `1px` Swiss hairline `SplitDividerView` (`0.25..=0.75` clamped, double-click reset), `2px` cobalt/hairline focus bars, `[L]`/`[R]` tab badges, split-aware tab lifecycle, and crash-safe session persistence.
+- **Media-Aware Auto-Suspension & Mute (`⌘M`)**: 3s playback polling + 15s memory sweep with async pre-suspension verification exempting audible tabs (`is_playing_media && !is_muted`), clickable `[AUDIO]`/`[MUTED]` tab-strip & ledger badges, and hybrid native WebKit `_setPageMuted:` + all-frames fallback muting.
+- **Cyber-Classical Settings Folio (`drieice://settings`, `⌘,`)**: Dedicated Folio 03 showcasing all 4 CC0 Met Museum engravings with provenance from `manifest.json`, live controls for all 14 `BrowserConfig` fields, search presets, editable `@engine` bangs & bookmarks, and runtime sync across open windows.
+- **Stability Fix**: Resolved the `v0.2.1` omnibar `NSTextField` field-editor `NSRangeException` / `NSLayoutManager` crash during typing/IME composition.
+
 ---
 
 ## Upcoming Milestones
 
-### `v0.3.0` — Cyber-Classical Reading & Keyboard Mastery *(Next Up)*
-Turns DrieIce from a fast shell into an unmistakably unique, keyboard-pure reading and research instrument.
-
-| Feature | Technical Approach | Files |
-| :--- | :--- | :--- |
-| **Editorial Reader Mode (`⌥⌘R`)** | Lightweight local readability extractor script (zero network) that strips cluttered articles into DrieIce's own **Archival Parchment / Obsidian** typography (`Instrument Serif` headlines, `Inter` 65ch reading measure, `JetBrains Mono` code blocks, zero ads/popups). | `public/scripts/reader.js`, `src/platform/macos/{webview,window}.rs` |
-| **Keyboard Link Hints (`Vimium` Mode)** | Press `⇧⌘F` (or configurable modal key) to stamp crisp `0px` Electric Cobalt `[AA]`/`[AB]` link tags across the viewport; type 1–2 letters to click, open in background tab, or copy link without touching the mouse. | `public/scripts/hints.js`, `src/core/keymap.rs`, `src/platform/macos/webview.rs` |
-| **Dual-Folio Split View (`⌘\`)** | Host 2 live `WKWebView` tabs side-by-side inside `web_container` separated by a draggable `1px` solid Swiss hairline divider (`#0A0A0A` / `#3A3A44`) with active-pane cobalt focus rule. | `src/core/tabs.rs`, `src/platform/macos/window.rs` |
-| **Media-Aware Auto-Suspension & Mute** | Check `WKWebView::requestMediaPlaybackStateWithCompletionHandler:` before suspending so background music/podcasts are never killed mid-stream; add `[AUDIO]` tab badge and `⌘M` / click-to-mute. | `src/platform/macos/{webview,memory,window}.rs` |
-
----
-
-### `v0.4.0` — Native Shield Pro, Tab Folios & System Controls
+### `v0.4.0` — Native Shield Pro, Tab Folios & System Controls *(Next Up)*
 Deepens privacy, organization, and native macOS polish while staying featherweight.
 
 | Feature | Technical Approach | Files |

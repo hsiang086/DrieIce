@@ -34,11 +34,23 @@ pub enum Command {
     OpenHistory,
     CheckForUpdates,
     InstallUpdate,
+    ToggleReaderMode,
+    ToggleLinkHints,
+    ToggleSplitView,
+    SwitchSplitPane,
+    ToggleMuteTab,
+    OpenSettings,
     Escape,
 }
 
 /// Commands surfaced as quick actions in the `Cmd+K` Quick Switcher palette.
 pub const PALETTE_COMMANDS: &[Command] = &[
+    Command::ToggleReaderMode,
+    Command::ToggleLinkHints,
+    Command::ToggleSplitView,
+    Command::SwitchSplitPane,
+    Command::ToggleMuteTab,
+    Command::OpenSettings,
     Command::SuspendInactiveTabs,
     Command::ToggleShield,
     Command::ToggleTheme,
@@ -94,6 +106,12 @@ impl Command {
             Self::OpenHistory => "History & Downloads",
             Self::CheckForUpdates => "Check for Updates",
             Self::InstallUpdate => "Upgrade DrieIce & Relaunch",
+            Self::ToggleReaderMode => "Toggle Editorial Reader Mode",
+            Self::ToggleLinkHints => "Keyboard Link Hints",
+            Self::ToggleSplitView => "Toggle Dual-Folio Split View",
+            Self::SwitchSplitPane => "Switch Split View Pane",
+            Self::ToggleMuteTab => "Mute / Unmute Active Tab",
+            Self::OpenSettings => "Settings",
             Self::Escape => "Dismiss",
         }
     }
@@ -133,6 +151,12 @@ impl Command {
             Self::OpenHistory => "⌘Y",
             Self::CheckForUpdates => "",
             Self::InstallUpdate => "",
+            Self::ToggleReaderMode => "⌥⌘R",
+            Self::ToggleLinkHints => "⇧⌘F",
+            Self::ToggleSplitView => "⌘\\",
+            Self::SwitchSplitPane => "⌥⌘\\",
+            Self::ToggleMuteTab => "⌘M",
+            Self::OpenSettings => "⌘,",
             Self::Escape => "⎋",
         }
     }
@@ -154,6 +178,12 @@ mod tests {
         assert!(PALETTE_COMMANDS.contains(&Command::NewWindow));
         assert!(PALETTE_COMMANDS.contains(&Command::OpenHistory));
         assert!(PALETTE_COMMANDS.contains(&Command::CheckForUpdates));
+        assert!(PALETTE_COMMANDS.contains(&Command::ToggleReaderMode));
+        assert!(PALETTE_COMMANDS.contains(&Command::ToggleLinkHints));
+        assert!(PALETTE_COMMANDS.contains(&Command::ToggleSplitView));
+        assert!(PALETTE_COMMANDS.contains(&Command::SwitchSplitPane));
+        assert!(PALETTE_COMMANDS.contains(&Command::ToggleMuteTab));
+        assert!(PALETTE_COMMANDS.contains(&Command::OpenSettings));
         assert_eq!(Command::ToggleTheme.label(), "Toggle Parchment / Obsidian Theme");
         assert_eq!(Command::ToggleTheme.shortcut_hint(), "⇧⌘D");
         assert_eq!(Command::OpenSystemLedger.label(), "Open System Ledger");
@@ -176,6 +206,18 @@ mod tests {
         assert_eq!(Command::CheckForUpdates.shortcut_hint(), "");
         assert_eq!(Command::InstallUpdate.label(), "Upgrade DrieIce & Relaunch");
         assert_eq!(Command::InstallUpdate.shortcut_hint(), "");
+        assert_eq!(Command::ToggleReaderMode.label(), "Toggle Editorial Reader Mode");
+        assert_eq!(Command::ToggleReaderMode.shortcut_hint(), "⌥⌘R");
+        assert_eq!(Command::ToggleLinkHints.label(), "Keyboard Link Hints");
+        assert_eq!(Command::ToggleLinkHints.shortcut_hint(), "⇧⌘F");
+        assert_eq!(Command::ToggleSplitView.label(), "Toggle Dual-Folio Split View");
+        assert_eq!(Command::ToggleSplitView.shortcut_hint(), "⌘\\");
+        assert_eq!(Command::SwitchSplitPane.label(), "Switch Split View Pane");
+        assert_eq!(Command::SwitchSplitPane.shortcut_hint(), "⌥⌘\\");
+        assert_eq!(Command::ToggleMuteTab.label(), "Mute / Unmute Active Tab");
+        assert_eq!(Command::ToggleMuteTab.shortcut_hint(), "⌘M");
+        assert_eq!(Command::OpenSettings.label(), "Settings");
+        assert_eq!(Command::OpenSettings.shortcut_hint(), "⌘,");
         for &cmd in PALETTE_COMMANDS {
             assert!(!cmd.label().is_empty());
             if cmd != Command::CheckForUpdates {

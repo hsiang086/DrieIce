@@ -266,9 +266,10 @@ enum DrieIceRoute {
 
 /// Pure router mapping `(host, path)` for `drieice://` URLs.
 ///
-/// Serves `/styles/*`, `/assets/*`, and `/api/state.json` same-origin under every internal
-/// page host (`newtab`, `system`, `app`) so WebKit `@font-face` and `fetch()` never trigger
-/// cross-origin custom-scheme blocks, while preserving legacy `styles`/`assets`/`api` hosts.
+/// Serves `/styles/*`, `/assets/*`, `/scripts/*`, and `/api/state.json` same-origin under every
+/// internal page host (`newtab`, `system`, `settings`, `reader`, `app`, `error`) so WebKit
+/// `@font-face`, `<script src>`, and `fetch()` never trigger cross-origin custom-scheme blocks,
+/// while preserving legacy `styles`/`assets`/`scripts`/`api` hosts.
 fn route_drieice_request(host: &str, path: &str) -> DrieIceRoute {
     let host_lower = host.to_ascii_lowercase();
     match (host_lower.as_str(), path) {
@@ -280,17 +281,38 @@ fn route_drieice_request(host: &str, path: &str) -> DrieIceRoute {
             relative_path: "system.html".to_string(),
             cache_control: "no-cache",
         },
-        ("api", "/state.json") | ("newtab" | "system" | "app" | "error", "/api/state.json") => {
-            DrieIceRoute::StateJson
-        }
+        ("settings", "" | "/") | ("app", "/settings" | "/settings/") => DrieIceRoute::StaticFile {
+            relative_path: "settings.html".to_string(),
+            cache_control: "no-cache",
+        },
+        ("api", "/state.json")
+        | (
+            "newtab" | "system" | "settings" | "reader" | "app" | "error",
+            "/api/state.json",
+        ) => DrieIceRoute::StateJson,
         ("styles", p) => DrieIceRoute::StaticFile {
             relative_path: format!("styles/{}", p.trim_start_matches('/')),
             cache_control: "no-cache",
         },
-        ("newtab" | "system" | "app" | "error", p) if p.starts_with("/styles/") => {
+        ("newtab" | "system" | "settings" | "reader" | "app" | "error", p)
+            if p.starts_with("/styles/") =>
+        {
             let rest = p.strip_prefix("/styles/").unwrap_or_default();
             DrieIceRoute::StaticFile {
                 relative_path: format!("styles/{rest}"),
+                cache_control: "no-cache",
+            }
+        }
+        ("scripts", p) => DrieIceRoute::StaticFile {
+            relative_path: format!("scripts/{}", p.trim_start_matches('/')),
+            cache_control: "no-cache",
+        },
+        ("newtab" | "system" | "settings" | "reader" | "app" | "error", p)
+            if p.starts_with("/scripts/") =>
+        {
+            let rest = p.strip_prefix("/scripts/").unwrap_or_default();
+            DrieIceRoute::StaticFile {
+                relative_path: format!("scripts/{rest}"),
                 cache_control: "no-cache",
             }
         }
@@ -298,7 +320,9 @@ fn route_drieice_request(host: &str, path: &str) -> DrieIceRoute {
             relative_path: format!("assets/{}", p.trim_start_matches('/')),
             cache_control: "public, max-age=3600",
         },
-        ("newtab" | "system" | "app" | "error", p) if p.starts_with("/assets/") => {
+        ("newtab" | "system" | "settings" | "reader" | "app" | "error", p)
+            if p.starts_with("/assets/") =>
+        {
             let rest = p.strip_prefix("/assets/").unwrap_or_default();
             DrieIceRoute::StaticFile {
                 relative_path: format!("assets/{rest}"),
@@ -511,28 +535,107 @@ mod tests {
     }
 
     #[test]
+    fn routes_settings_reader_and_scripts_drieice_urls() {
+        assert_eq!(
+            route_drieice_request("settings", ""),
+            DrieIceRoute::StaticFile {
+                relative_path: "settings.html".to_string(),
+                cache_control: "no-cache",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("settings", "/"),
+            DrieIceRoute::StaticFile {
+                relative_path: "settings.html".to_string(),
+                cache_control: "no-cache",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("app", "/settings"),
+            DrieIceRoute::StaticFile {
+                relative_path: "settings.html".to_string(),
+                cache_control: "no-cache",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("app", "/settings/"),
+            DrieIceRoute::StaticFile {
+                relative_path: "settings.html".to_string(),
+                cache_control: "no-cache",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("settings", "/styles/editorial.css"),
+            DrieIceRoute::StaticFile {
+                relative_path: "styles/editorial.css".to_string(),
+                cache_control: "no-cache",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("settings", "/assets/art/hero-engraving.jpg"),
+            DrieIceRoute::StaticFile {
+                relative_path: "assets/art/hero-engraving.jpg".to_string(),
+                cache_control: "public, max-age=3600",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("settings", "/api/state.json"),
+            DrieIceRoute::StateJson
+        );
+        assert_eq!(
+            route_drieice_request("reader", "/styles/editorial.css"),
+            DrieIceRoute::StaticFile {
+                relative_path: "styles/editorial.css".to_string(),
+                cache_control: "no-cache",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("reader", "/assets/fonts/JetBrainsMono-Regular.woff2"),
+            DrieIceRoute::StaticFile {
+                relative_path: "assets/fonts/JetBrainsMono-Regular.woff2".to_string(),
+                cache_control: "public, max-age=3600",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("reader", "/api/state.json"),
+            DrieIceRoute::StateJson
+        );
+        assert_eq!(
+            route_drieice_request("reader", "/scripts/reader_view.js"),
+            DrieIceRoute::StaticFile {
+                relative_path: "scripts/reader_view.js".to_string(),
+                cache_control: "no-cache",
+            }
+        );
+        assert_eq!(
+            route_drieice_request("scripts", "/reader_view.js"),
+            DrieIceRoute::StaticFile {
+                relative_path: "scripts/reader_view.js".to_string(),
+                cache_control: "no-cache",
+            }
+        );
+    }
+
+    #[test]
     fn rejects_same_origin_route_traversal_attempts() {
         let public_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("public");
-        match route_drieice_request("system", "/assets/../../Cargo.toml") {
-            DrieIceRoute::StaticFile { relative_path, .. } => {
-                assert!(
-                    resolve_safe_asset_path(&public_dir, &relative_path).is_none(),
-                    "path traversal must be rejected: {relative_path}"
-                );
+        for (host, path) in [
+            ("system", "/assets/../../Cargo.toml"),
+            ("newtab", "/styles/../../Cargo.toml"),
+            ("reader", "/scripts/../../Cargo.toml"),
+            ("settings", "/scripts/../../Cargo.toml"),
+            ("scripts", "/../../Cargo.toml"),
+        ] {
+            match route_drieice_request(host, path) {
+                DrieIceRoute::StaticFile { relative_path, .. } => {
+                    assert!(
+                        resolve_safe_asset_path(&public_dir, &relative_path).is_none(),
+                        "path traversal must be rejected for {host}{path}: {relative_path}"
+                    );
+                }
+                DrieIceRoute::NotFound => {}
+                DrieIceRoute::StateJson => panic!("traversal must not route to state json"),
             }
-            DrieIceRoute::NotFound => {}
-            DrieIceRoute::StateJson => panic!("traversal must not route to state json"),
-        }
-
-        match route_drieice_request("newtab", "/styles/../../Cargo.toml") {
-            DrieIceRoute::StaticFile { relative_path, .. } => {
-                assert!(
-                    resolve_safe_asset_path(&public_dir, &relative_path).is_none(),
-                    "path traversal must be rejected: {relative_path}"
-                );
-            }
-            DrieIceRoute::NotFound => {}
-            DrieIceRoute::StateJson => panic!("traversal must not route to state json"),
         }
     }
 }

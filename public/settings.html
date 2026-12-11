@@ -1,0 +1,1377 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="parchment">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DrieIce — Settings Folio</title>
+  <link rel="stylesheet" href="/styles/editorial.css">
+</head>
+<body>
+  <div class="archival-grain" aria-hidden="true"></div>
+
+  <!-- MASTHEAD STRIP -->
+  <header class="masthead" role="banner">
+    <div class="masthead__brand">
+      <span class="masthead__wordmark">DRIEICE</span>
+      <span class="micro masthead__folio">FOLIO 03 // SETTINGS LEDGER</span>
+    </div>
+
+    <div class="masthead__telemetry" aria-label="Runtime telemetry">
+      <div class="telemetry-cell micro">
+        <span class="telemetry-dot" aria-hidden="true"></span>
+        <span>WEBKIT</span>
+      </div>
+      <div class="telemetry-cell micro">
+        <span id="set-telemetry-version">V0.3.0</span>
+      </div>
+      <div class="telemetry-cell micro">
+        <span id="set-telemetry-rules">RULES: —</span>
+      </div>
+      <div class="telemetry-cell micro">
+        <span id="set-telemetry-rss">RSS: — MB</span>
+      </div>
+    </div>
+
+    <div class="masthead__actions">
+      <button type="button" class="masthead__btn micro" id="btn-newtab">
+        [ ← NEW TAB ]
+      </button>
+      <button type="button" class="masthead__btn micro" id="btn-system">
+        [ SYSTEM LEDGER ]
+      </button>
+      <button type="button" class="masthead__btn masthead__btn--accent micro" id="btn-theme" title="Toggle Parchment / Obsidian Theme (⇧⌘D)">
+        [ OBSIDIAN ]
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <!-- ASYMMETRIC 58% / 42% SPLIT-PANE HERO -->
+    <section class="hero-split" aria-label="Settings overview and featured museum plate">
+      <div class="hero-left">
+        <div>
+          <div class="hero-kicker micro">
+            <span id="set-hero-kicker">EDITION SETTINGS · LOCAL JSON CONFIGURATION</span>
+            <span class="micro-muted" id="set-hero-status">SYNCED WITH DISK</span>
+          </div>
+
+          <div class="hero-copy">
+            <h1 class="display-title display-title--compact">
+              Calibrate the press to your <em>measure.</em>
+            </h1>
+            <p class="lead-copy">
+              Every visual, memory, privacy, and search preference lives in a single readable
+              JSON ledger at <code id="set-hero-path">~/.config/drieice/config.json</code>.
+              Zero telemetry, zero cloud accounts, instant native synchronization.
+            </p>
+          </div>
+
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <button type="button" class="editorial-btn editorial-btn--cobalt micro" id="btn-save-top">
+              [ SAVE SETTINGS ]
+            </button>
+            <a href="#section-chrome" class="editorial-btn micro">[01] CHROME</a>
+            <a href="#section-memory" class="editorial-btn micro">[02] MEMORY &amp; SHIELD</a>
+            <a href="#section-search" class="editorial-btn micro">[03] SEARCH</a>
+            <a href="#section-bookmarks" class="editorial-btn micro">[04] BOOKMARKS</a>
+          </div>
+        </div>
+
+        <div class="settings-hero-metrics" aria-label="Configuration summary">
+          <div class="cheat-cell">
+            <span class="micro cheat-cell__key" id="metric-theme">PARCHMENT</span>
+            <span class="micro cheat-cell__desc">ACTIVE THEME</span>
+          </div>
+          <div class="cheat-cell">
+            <span class="micro cheat-cell__key" id="metric-warm">3 WARM / 120S</span>
+            <span class="micro cheat-cell__desc">MEMORY POOL</span>
+          </div>
+          <div class="cheat-cell">
+            <span class="micro cheat-cell__key" id="metric-bangs">16 BANGS</span>
+            <span class="micro cheat-cell__desc">@ENGINE SHORTCUTS</span>
+          </div>
+          <div class="cheat-cell">
+            <span class="micro cheat-cell__key" id="metric-bookmarks">6 LINKS</span>
+            <span class="micro cheat-cell__desc">READING ROOM</span>
+          </div>
+        </div>
+      </div>
+
+      <aside class="hero-right" aria-label="Featured museum engraving">
+        <div class="hero-plate-stage">
+          <span class="hero-plate-badge micro">PLATE 00 // DUOTONE</span>
+          <span class="hero-plate-stamp micro" id="set-hero-license">CC0 1.0 PUBLIC DOMAIN</span>
+          <img
+            class="hero-plate-stage__img"
+            src="/assets/art/hero-engraving.jpg"
+            alt="Albrecht Dürer, Melencolia I, 1514 engraving"
+          >
+        </div>
+        <div class="hero-colophon">
+          <div>
+            <div class="hero-colophon__title" id="set-hero-title">Melencolia I</div>
+            <span class="micro hero-colophon__meta" id="set-hero-meta">
+              ALBRECHT DÜRER · 1514 · THE METROPOLITAN MUSEUM OF ART
+            </span>
+          </div>
+          <span class="micro hero-colophon__id" id="set-hero-id">MET DP815742</span>
+        </div>
+      </aside>
+    </section>
+
+    <!-- [01] EDITORIAL CHROME & SESSION -->
+    <section class="dossier-section" id="section-chrome" aria-label="Editorial chrome and session settings">
+      <div class="dossier-section__bar">
+        <div style="display:flex; align-items:baseline; gap:12px;">
+          <span class="micro folio-col__index">[01]</span>
+          <h2 class="section-heading">Editorial Chrome &amp; Session</h2>
+        </div>
+        <span class="micro micro-muted">APPEARANCE · STARTUP · TAB STRIP</span>
+      </div>
+
+      <div class="settings-split">
+        <aside class="settings-plate-col" aria-label="Piranesi engraving plate">
+          <div class="plate-frame plate-frame--tall">
+            <img
+              class="plate-frame__img"
+              src="/assets/art/arch-plate.jpg"
+              alt="Giovanni Battista Piranesi architectural etching from Carceri d'Invenzione"
+            >
+          </div>
+          <div class="plate-caption micro">
+            <span class="plate-caption__work" id="set-arch-bar">PLATE I · PIRANESI · 1761</span>
+            <span id="set-arch-id">MET DP828181</span>
+          </div>
+          <div class="settings-provenance">
+            <span class="micro folio-col__index">MUSEUM PROVENANCE // ARCHIVAL PLATE I</span>
+            <div class="settings-provenance__title" id="set-arch-title">
+              The Pier with a Lamp, Plate XV from Carceri d'Invenzione
+            </div>
+            <div class="micro settings-provenance__meta" id="set-arch-meta">
+              GIOVANNI BATTISTA PIRANESI · 1761 · ETCHING AND ENGRAVING ON LAID PAPER
+            </div>
+            <div class="settings-provenance__footer micro">
+              <span id="set-arch-inst">THE METROPOLITAN MUSEUM OF ART</span>
+              <span id="set-arch-lic">CC0 1.0 PUBLIC DOMAIN</span>
+            </div>
+          </div>
+        </aside>
+
+        <div class="settings-fields">
+          <div class="settings-row">
+            <div class="settings-row__info">
+              <div class="settings-row__label">
+                <span>Editorial Theme</span>
+                <span class="micro settings-row__key">theme</span>
+              </div>
+              <div class="settings-row__desc">
+                Select between Archival Parchment (<code>#F7F5F0</code> / Cobalt <code>#0022FF</code>) and Obsidian Dark (<code>#08080A</code> / Cobalt <code>#3847FF</code>).
+              </div>
+            </div>
+            <div class="settings-row__control">
+              <div class="settings-segmented" role="group" aria-label="Theme preference">
+                <button type="button" class="settings-segmented__btn micro settings-segmented__btn--active" id="theme-opt-parchment" data-theme-opt="parchment">
+                  PARCHMENT
+                </button>
+                <button type="button" class="settings-segmented__btn micro" id="theme-opt-obsidian" data-theme-opt="obsidian">
+                  OBSIDIAN
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row__info">
+              <label class="settings-row__label" for="cfg-homepage">
+                <span>Homepage URL</span>
+                <span class="micro settings-row__key">homepage</span>
+              </label>
+              <div class="settings-row__desc">
+                Destination loaded for new windows and <code>⇧⌘H</code>. Defaults to the offline <code>drieice://newtab</code> folio.
+              </div>
+            </div>
+            <div class="settings-row__control">
+              <input
+                id="cfg-homepage"
+                class="settings-input"
+                type="text"
+                placeholder="drieice://newtab"
+                spellcheck="false"
+                autocapitalize="off"
+                autocomplete="off"
+              >
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row__info">
+              <div class="settings-row__label">
+                <span>Auto-Hide Single Tab Strip</span>
+                <span class="micro settings-row__key">auto_hide_single_tab</span>
+              </div>
+              <div class="settings-row__desc">
+                Collapse the native AppKit tab strip automatically when only a single folio is open in a window.
+              </div>
+            </div>
+            <div class="settings-row__control">
+              <button type="button" class="settings-toggle micro" id="cfg-auto-hide-tab" aria-pressed="true">
+                <span class="telemetry-dot" aria-hidden="true"></span>
+                <span>ENABLED</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row__info">
+              <div class="settings-row__label">
+                <span>Restore Session Pre-Suspended</span>
+                <span class="micro settings-row__key">restore_session</span>
+              </div>
+              <div class="settings-row__desc">
+                Reopen non-ephemeral tabs from the previous session on launch in suspended state to keep boot RAM minimal.
+              </div>
+            </div>
+            <div class="settings-row__control">
+              <button type="button" class="settings-toggle micro" id="cfg-restore-session" aria-pressed="true">
+                <span class="telemetry-dot" aria-hidden="true"></span>
+                <span>ENABLED</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- [02] MEMORY POOL, SHIELD & PRIVACY -->
+    <section class="dossier-section" id="section-memory" aria-label="Memory pool, shield, and privacy settings">
+      <div class="dossier-section__bar">
+        <div style="display:flex; align-items:baseline; gap:12px;">
+          <span class="micro folio-col__index">[02]</span>
+          <h2 class="section-heading">Memory Pool, Shield &amp; Privacy</h2>
+        </div>
+        <span class="micro micro-muted">LIFECYCLE BUDGET · CONTENT BLOCKER · UPDATER</span>
+      </div>
+
+      <div class="settings-split">
+        <aside class="settings-plate-col" aria-label="Jamnitzer polyhedron engraving">
+          <div class="plate-frame plate-frame--tall">
+            <img
+              class="plate-frame__img"
+              src="/assets/art/systems-plate.jpg"
+              alt="Wenzel Jamnitzer geometric polyhedron copperplate engraving"
+            >
+          </div>
+          <div class="plate-caption micro">
+            <span class="plate-caption__work" id="set-systems-bar">PLATE II · JAMNITZER · 1568</span>
+            <span id="set-systems-id">MET DP239933</span>
+          </div>
+          <div class="settings-provenance">
+            <span class="micro folio-col__index">MUSEUM PROVENANCE // ARCHIVAL PLATE II</span>
+            <div class="settings-provenance__title" id="set-systems-title">
+              Perspectiva Corporum Regularium (Rhombic Triacontahedron)
+            </div>
+            <div class="micro settings-provenance__meta" id="set-systems-meta">
+              WENZEL JAMNITZER (ETCHED BY JOST AMMAN) · 1568 · COPPERPLATE ENGRAVING ON LAID PAPER
+            </div>
+            <div class="settings-provenance__footer micro">
+              <span id="set-systems-inst">THE METROPOLITAN MUSEUM OF ART</span>
+              <span id="set-systems-lic">CC0 1.0 PUBLIC DOMAIN</span>
+            </div>
+          </div>
+        </aside>
+
+        <div class="settings-fields">
+          <div class="settings-row">
+            <div class="settings-row__info">
+              <label class="settings-row__label" for="cfg-max-warm">
+                <span>Maximum Warm Background Tabs</span>
+                <span class="micro settings-row__key">max_warm_tabs</span>
+              </label>
+              <div class="settings-row__desc">
+                Maximum inactive tabs kept resident in memory before LRU eviction suspends them (0–12). Pinned, visible split, and audible tabs are exempt.
+              </div>
+            </div>
+            <div class="settings-row__control">
+              <div class="settings-num-group">
+                <input
+                  id="cfg-max-warm"
+                  class="settings-input settings-input--num"
+                  type="number"
+                  min="0"
+                  max="12"
+                  step="1"
+                  value="3"
+                >
+                <span class="micro micro-muted">TABS (0–12)</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row__info">
+              <label class="settings-row__label" for="cfg-idle-secs">
+                <span>Idle Auto-Suspend Timeout</span>
+                <span class="micro settings-row__key">idle_suspend_secs</span>
+              </label>
+              <div class="settings-row__desc">
+                Seconds of background inactivity before an unpinned, non-audible tab releases its WKWebView (30–3600).
+              </div>
+            </div>
+            <div class="settings-row__control">
+              <div class="settings-num-group">
+                <input
+                  id="cfg-idle-secs"
+                  class="settings-input settings-input--num"
+                  type="number"
+                  min="30"
+                  max="3600"
+                  step="10"
+                  value="120"
+                >
+                <span class="micro micro-muted">SECONDS</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row__info">
+              <div class="settings-row__label">
+                <span>Native WebKit Content Shield</span>
+                <span class="micro settings-row__key">blocker_enabled</span>
+              </div>
+              <div class="settings-row__desc">
+                Enable compiled <code>WKContentRuleList</code> tracker and ad blocking by default on new tabs.
+              </div>
+            </div>
+            <div class="settings-row__control">
+              <button type="button" class="settings-toggle micro" id="cfg-blocker-enabled" aria-pressed="true">
+                <span class="telemetry-dot" aria-hidden="true"></span>
+                <span>ENABLED</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row__info">
+              <div class="settings-row__label">
+                <span>Ephemeral Private Tabs by Default</span>
+                <span class="micro settings-row__key">ephemeral_by_default</span>
+              </div>
+              <div class="settings-row__desc">
+                Open every new tab with a non-persistent WebKit data store (no cookies, cache, or history saved to disk).
+              </div>
+            </div>
+            <div class="settings-row__control">
+              <button type="button" class="settings-toggle micro" id="cfg-ephemeral-default" aria-pressed="false">
+                <span class="telemetry-dot telemetry-dot--muted" aria-hidden="true"></span>
+                <span>DISABLED</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row__info">
+              <div class="settings-row__label">
+                <span>Record Local Browsing History</span>
+                <span class="micro settings-row__key">record_history</span>
+              </div>
+              <div class="settings-row__desc">
+                Persist non-ephemeral visits locally in <code>~/.config/drieice/history.json</code> for switcher autocomplete.
+              </div>
+            </div>
+            <div class="settings-row__control">
+              <button type="button" class="settings-toggle micro" id="cfg-record-history" aria-pressed="true">
+                <span class="telemetry-dot" aria-hidden="true"></span>
+                <span>ENABLED</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row__info">
+              <div class="settings-row__label">
+                <span>Automatic Release Checks</span>
+                <span class="micro settings-row__key">auto_check_updates</span>
+              </div>
+              <div class="settings-row__desc">
+                Quietly check GitHub Releases for newer signed builds shortly after launch.
+              </div>
+            </div>
+            <div class="settings-row__control">
+              <button type="button" class="settings-toggle micro" id="cfg-auto-updates" aria-pressed="true">
+                <span class="telemetry-dot" aria-hidden="true"></span>
+                <span>ENABLED</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="settings-row">
+            <div class="settings-row__info">
+              <label class="settings-row__label" for="cfg-update-repo">
+                <span>Update Repository Slug</span>
+                <span class="micro settings-row__key">update_repo</span>
+              </label>
+              <div class="settings-row__desc">
+                GitHub <code>owner/repo</code> queried by the built-in self-updater.
+              </div>
+            </div>
+            <div class="settings-row__control">
+              <input
+                id="cfg-update-repo"
+                class="settings-input"
+                type="text"
+                placeholder="hsiang086/DrieIce"
+                spellcheck="false"
+                autocapitalize="off"
+                autocomplete="off"
+              >
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- [03] SEARCH ENGINE & @ENGINE BANGS -->
+    <section class="dossier-section" id="section-search" aria-label="Search engine and @engine bangs settings">
+      <div class="dossier-section__bar">
+        <div style="display:flex; align-items:baseline; gap:12px;">
+          <span class="micro folio-col__index">[03]</span>
+          <h2 class="section-heading">Search Engine &amp; <code>@engine</code> Bangs</h2>
+        </div>
+        <span class="micro micro-muted" id="set-bangs-count">16 ENGINES CONFIGURED</span>
+      </div>
+
+      <div class="settings-split" style="border-bottom: 1px solid var(--rule-hairline);">
+        <aside class="settings-plate-col" aria-label="Dürer Celestial Map woodcut">
+          <div class="plate-frame plate-frame--tall">
+            <img
+              class="plate-frame__img"
+              src="/assets/art/astro-plate.jpg"
+              alt="Albrecht Dürer celestial hemisphere woodcut"
+            >
+          </div>
+          <div class="plate-caption micro">
+            <span class="plate-caption__work" id="set-astro-bar">PLATE III · DÜRER · 1515</span>
+            <span id="set-astro-id">MET DP102235</span>
+          </div>
+          <div class="settings-provenance">
+            <span class="micro folio-col__index">MUSEUM PROVENANCE // ARCHIVAL PLATE III</span>
+            <div class="settings-provenance__title" id="set-astro-title">
+              The Celestial Map: Northern Hemisphere
+            </div>
+            <div class="micro settings-provenance__meta" id="set-astro-meta">
+              ALBRECHT DÜRER · 1515 · WOODCUT ON LAID PAPER
+            </div>
+            <div class="settings-provenance__footer micro">
+              <span id="set-astro-inst">THE METROPOLITAN MUSEUM OF ART</span>
+              <span id="set-astro-lic">CC0 1.0 PUBLIC DOMAIN</span>
+            </div>
+          </div>
+        </aside>
+
+        <div class="settings-fields">
+          <div class="settings-row settings-row--stacked">
+            <div class="settings-row__info">
+              <label class="settings-row__label" for="cfg-search-template">
+                <span>Default Search Engine Template</span>
+                <span class="micro settings-row__key">search_engine_template</span>
+              </label>
+              <div class="settings-row__desc">
+                URL template containing <code>{query}</code> used when submitting plain search terms in the address bar or new tab command prompt.
+              </div>
+            </div>
+            <div class="settings-row__control" style="flex-direction:column; align-items:stretch; gap:12px;">
+              <div class="settings-presets" id="search-presets" role="group" aria-label="Search engine presets">
+                <button type="button" class="settings-preset-btn micro" data-preset="ddg">DUCKDUCKGO</button>
+                <button type="button" class="settings-preset-btn micro" data-preset="google">GOOGLE</button>
+                <button type="button" class="settings-preset-btn micro" data-preset="kagi">KAGI</button>
+                <button type="button" class="settings-preset-btn micro" data-preset="perplexity">PERPLEXITY</button>
+              </div>
+              <input
+                id="cfg-search-template"
+                class="settings-input"
+                type="text"
+                placeholder="duckduckgo.com/?q={query}"
+                spellcheck="false"
+                autocapitalize="off"
+                autocomplete="off"
+              >
+            </div>
+          </div>
+
+          <div class="settings-row settings-row--stacked">
+            <div class="settings-row__info">
+              <div class="settings-row__label">
+                <span>Add Custom <code>@engine</code> Bang</span>
+                <span class="micro settings-row__key">search_engines</span>
+              </div>
+              <div class="settings-row__desc">
+                Invoke any configured engine directly from the address bar or <code>⌘K</code> switcher with <code>@trigger query</code>.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="swiss-table">
+          <thead>
+            <tr>
+              <th class="micro" style="width:120px;">TRIGGER</th>
+              <th class="micro" style="width:150px;">ALIASES</th>
+              <th class="micro" style="width:160px;">NAME</th>
+              <th class="micro">QUERY URL TEMPLATE</th>
+              <th class="micro" style="width:110px;">ACTION</th>
+            </tr>
+          </thead>
+          <tbody id="set-bangs-tbody"></tbody>
+        </table>
+      </div>
+
+      <form class="settings-inline-form" id="form-add-bang" autocomplete="off">
+        <input id="add-bang-trigger" class="settings-input" type="text" placeholder="TRIGGER (E.G. MDN)" spellcheck="false" autocapitalize="off">
+        <input id="add-bang-aliases" class="settings-input" type="text" placeholder="ALIASES (COMMA-SEP)" spellcheck="false" autocapitalize="off">
+        <input id="add-bang-name" class="settings-input" type="text" placeholder="DISPLAY NAME" spellcheck="false">
+        <input id="add-bang-template" class="settings-input" type="text" placeholder="QUERY URL WITH {query}" spellcheck="false" autocapitalize="off">
+        <button type="submit" class="editorial-btn editorial-btn--cobalt micro">[ + ADD BANG ]</button>
+      </form>
+    </section>
+
+    <!-- [04] READING ROOM BOOKMARKS & CONFIG LEDGER -->
+    <section class="dossier-section" id="section-bookmarks" aria-label="Reading Room bookmarks and configuration ledger">
+      <div class="dossier-section__bar">
+        <div style="display:flex; align-items:baseline; gap:12px;">
+          <span class="micro folio-col__index">[04]</span>
+          <h2 class="section-heading">Reading Room Bookmarks &amp; Config Ledger</h2>
+        </div>
+        <span class="micro micro-muted" id="set-bookmarks-count">6 BOOKMARKS CONFIGURED</span>
+      </div>
+
+      <div class="table-wrap">
+        <table class="swiss-table">
+          <thead>
+            <tr>
+              <th class="micro" style="width:68px;">NO.</th>
+              <th class="micro" style="width:200px;">LABEL</th>
+              <th class="micro">DESTINATION URL</th>
+              <th class="micro" style="width:130px;">TAG</th>
+              <th class="micro" style="width:110px;">ACTION</th>
+            </tr>
+          </thead>
+          <tbody id="set-bookmarks-tbody"></tbody>
+        </table>
+      </div>
+
+      <form class="settings-inline-form settings-inline-form--bookmarks" id="form-add-bookmark" autocomplete="off">
+        <input id="add-bm-label" class="settings-input" type="text" placeholder="LABEL (E.G. RUST DOCS)" spellcheck="false">
+        <input id="add-bm-url" class="settings-input" type="text" placeholder="DESTINATION URL" spellcheck="false" autocapitalize="off">
+        <input id="add-bm-tag" class="settings-input" type="text" placeholder="TAG (E.G. MANUAL)" spellcheck="false" autocapitalize="off">
+        <button type="submit" class="editorial-btn editorial-btn--cobalt micro">[ + ADD BOOKMARK ]</button>
+      </form>
+
+      <!-- CONFIRMATION STRIP FOR RESET TO DEFAULTS -->
+      <div class="settings-confirm-strip" id="reset-confirm-strip" role="alert" hidden>
+        <span class="micro">
+          CONFIRM RESET // RESTORE ALL PREFERENCES, BANGS, AND BOOKMARKS TO FACTORY DEFAULTS?
+        </span>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="editorial-btn micro" id="btn-reset-cancel">[ CANCEL ]</button>
+          <button type="button" class="editorial-btn editorial-btn--cobalt micro" id="btn-reset-confirm">[ CONFIRM RESET ]</button>
+        </div>
+      </div>
+
+      <!-- CONFIG LEDGER ACTION BAR -->
+      <div class="settings-ledger-bar">
+        <div class="settings-ledger-bar__meta">
+          <span class="micro micro-muted">
+            PERSISTENT LEDGER PATH: <code id="set-config-path">~/.config/drieice/config.json</code>
+          </span>
+          <span class="micro settings-status" id="set-save-status">
+            <span class="telemetry-dot" id="set-save-dot" aria-hidden="true"></span>
+            <span id="set-save-text">SYNCHRONIZED WITH LOCAL CONFIGURATION</span>
+          </span>
+        </div>
+
+        <div class="settings-ledger-bar__actions">
+          <button type="button" class="editorial-btn micro" id="btn-reset-defaults">
+            [ RESET TO DEFAULTS ]
+          </button>
+          <button type="button" class="editorial-btn editorial-btn--cobalt micro" id="btn-save-settings">
+            [ SAVE SETTINGS ]
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="colophon-footer micro">
+    <span id="set-footer-version">DRIEICE // SETTINGS FOLIO (DRIEICE://SETTINGS)</span>
+    <span>100% OFFLINE · LOCAL CONFIG.JSON · ZERO EXTERNAL REQUESTS</span>
+    <span>ARCHIVAL PLATES: THE METROPOLITAN MUSEUM OF ART (CC0 1.0)</span>
+  </footer>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var SCHEME_HTTPS = "https:" + "//";
+
+      var SEARCH_PRESETS = {
+        ddg: SCHEME_HTTPS + "duckduckgo.com/?q={query}",
+        google: SCHEME_HTTPS + "www.google.com/search?q={query}",
+        kagi: SCHEME_HTTPS + "kagi.com/search?q={query}",
+        perplexity: SCHEME_HTTPS + "www.perplexity.ai/search?q={query}"
+      };
+
+      var DEFAULT_CONFIG = {
+        search_engine_template: SEARCH_PRESETS.ddg,
+        homepage: "drieice://newtab",
+        max_warm_tabs: 3,
+        idle_suspend_secs: 120,
+        blocker_enabled: true,
+        auto_hide_single_tab: true,
+        ephemeral_by_default: false,
+        theme: "parchment",
+        bookmarks: [
+          { label: "Hacker News", url: SCHEME_HTTPS + "news.ycombinator.com", tag: "WIRE" },
+          { label: "GitHub", url: SCHEME_HTTPS + "github.com", tag: "CODE" },
+          { label: "Wikipedia", url: SCHEME_HTTPS + "en.wikipedia.org", tag: "ARCHIVE" },
+          { label: "Lobste.rs", url: SCHEME_HTTPS + "lobste.rs", tag: "COMPUTE" },
+          { label: "Rust Docs", url: SCHEME_HTTPS + "docs.rs", tag: "MANUAL" },
+          { label: "arXiv", url: SCHEME_HTTPS + "arxiv.org", tag: "PAPERS" }
+        ],
+        search_engines: [
+          { trigger: "google", aliases: ["g"], name: "Google", url_template: SCHEME_HTTPS + "www.google.com/search?q={query}", home_url: SCHEME_HTTPS + "www.google.com/" },
+          { trigger: "ddg", aliases: ["d", "duckduckgo"], name: "DuckDuckGo", url_template: SCHEME_HTTPS + "duckduckgo.com/?q={query}", home_url: SCHEME_HTTPS + "duckduckgo.com/" },
+          { trigger: "kagi", aliases: [], name: "Kagi", url_template: SCHEME_HTTPS + "kagi.com/search?q={query}", home_url: SCHEME_HTTPS + "kagi.com/" },
+          { trigger: "perplexity", aliases: ["pplx"], name: "Perplexity", url_template: SCHEME_HTTPS + "www.perplexity.ai/search?q={query}", home_url: SCHEME_HTTPS + "www.perplexity.ai/" },
+          { trigger: "github", aliases: ["gh"], name: "GitHub", url_template: SCHEME_HTTPS + "github.com/search?q={query}", home_url: SCHEME_HTTPS + "github.com/" },
+          { trigger: "wiki", aliases: ["w", "wikipedia"], name: "Wikipedia", url_template: SCHEME_HTTPS + "en.wikipedia.org/w/index.php?search={query}", home_url: SCHEME_HTTPS + "en.wikipedia.org/" },
+          { trigger: "youtube", aliases: ["yt"], name: "YouTube", url_template: SCHEME_HTTPS + "www.youtube.com/results?search_query={query}", home_url: SCHEME_HTTPS + "www.youtube.com/" },
+          { trigger: "crates", aliases: ["rs"], name: "crates.io", url_template: SCHEME_HTTPS + "crates.io/search?q={query}", home_url: SCHEME_HTTPS + "crates.io/" },
+          { trigger: "docs", aliases: ["docsrs"], name: "docs.rs", url_template: SCHEME_HTTPS + "docs.rs/releases/search?query={query}", home_url: SCHEME_HTTPS + "docs.rs/" },
+          { trigger: "mdn", aliases: [], name: "MDN Web Docs", url_template: SCHEME_HTTPS + "developer.mozilla.org/en-US/search?q={query}", home_url: SCHEME_HTTPS + "developer.mozilla.org/" },
+          { trigger: "arxiv", aliases: [], name: "arXiv", url_template: SCHEME_HTTPS + "arxiv.org/search/?query={query}&searchtype=all", home_url: SCHEME_HTTPS + "arxiv.org/" },
+          { trigger: "hn", aliases: [], name: "Hacker News", url_template: SCHEME_HTTPS + "hn.algolia.com/?q={query}", home_url: SCHEME_HTTPS + "news.ycombinator.com/" },
+          { trigger: "scholar", aliases: [], name: "Google Scholar", url_template: SCHEME_HTTPS + "scholar.google.com/scholar?q={query}", home_url: SCHEME_HTTPS + "scholar.google.com/" },
+          { trigger: "maps", aliases: [], name: "Google Maps", url_template: SCHEME_HTTPS + "www.google.com/maps/search/{query}", home_url: SCHEME_HTTPS + "www.google.com/maps" },
+          { trigger: "reddit", aliases: ["r"], name: "Reddit", url_template: SCHEME_HTTPS + "www.reddit.com/search/?q={query}", home_url: SCHEME_HTTPS + "www.reddit.com/" },
+          { trigger: "x", aliases: ["twitter"], name: "X", url_template: SCHEME_HTTPS + "x.com/search?q={query}", home_url: SCHEME_HTTPS + "x.com/" }
+        ],
+        auto_check_updates: true,
+        update_repo: "hsiang086/DrieIce",
+        restore_session: true,
+        record_history: true
+      };
+
+      var draft = cloneConfig(DEFAULT_CONFIG);
+      var isDirty = false;
+
+      function cloneConfig(cfg) {
+        return JSON.parse(JSON.stringify(cfg));
+      }
+
+      function postNative(payload) {
+        try {
+          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.drieice) {
+            window.webkit.messageHandlers.drieice.postMessage(JSON.stringify(payload));
+            return true;
+          }
+        } catch (_) {}
+        return false;
+      }
+
+      function formatVersionTag(raw) {
+        if (!raw || typeof raw !== "string") return "";
+        var trimmed = raw.trim();
+        if (!trimmed) return "";
+        return trimmed.charAt(0).toLowerCase() === "v" ? trimmed : "v" + trimmed;
+      }
+
+      function deriveHomeUrl(template) {
+        try {
+          var sample = String(template || "").replace("{query}", "test");
+          if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(sample)) {
+            sample = SCHEME_HTTPS + sample;
+          }
+          var parsed = new URL(sample);
+          return parsed.origin + "/";
+        } catch (_) {
+          return "drieice://newtab";
+        }
+      }
+
+      function normalizeUrlInput(raw) {
+        var trimmed = String(raw || "").trim();
+        if (!trimmed) return "";
+        if (/^(?:https?|drieice):\/\//i.test(trimmed) || trimmed === "about:blank") {
+          return trimmed;
+        }
+        return SCHEME_HTTPS + trimmed;
+      }
+
+      function setDirty(dirty, message) {
+        isDirty = Boolean(dirty);
+        var heroStatus = document.getElementById("set-hero-status");
+        var statusEl = document.getElementById("set-save-status");
+        var dot = document.getElementById("set-save-dot");
+        var text = document.getElementById("set-save-text");
+
+        if (heroStatus) {
+          heroStatus.textContent = isDirty ? "UNSAVED EDITS IN FOLIO" : (message || "SYNCED WITH DISK");
+        }
+        if (statusEl) {
+          statusEl.classList.toggle("settings-status--dirty", isDirty);
+        }
+        if (dot) {
+          dot.classList.toggle("telemetry-dot--muted", !isDirty && !message);
+        }
+        if (text) {
+          text.textContent = isDirty
+            ? "UNSAVED CHANGES PENDING — CLICK [ SAVE SETTINGS ] TO COMMIT"
+            : (message || "SYNCHRONIZED WITH LOCAL CONFIGURATION");
+        }
+      }
+
+      function applyTheme(theme) {
+        var resolved = theme === "obsidian" ? "obsidian" : "parchment";
+        document.documentElement.dataset.theme = resolved;
+        var btn = document.getElementById("btn-theme");
+        if (btn) {
+          btn.textContent = resolved === "obsidian" ? "[ PARCHMENT ]" : "[ OBSIDIAN ]";
+        }
+        draft.theme = resolved;
+        syncThemeControl();
+        updateMetrics();
+      }
+
+      function syncThemeControl() {
+        var pBtn = document.getElementById("theme-opt-parchment");
+        var oBtn = document.getElementById("theme-opt-obsidian");
+        if (pBtn) {
+          pBtn.classList.toggle("settings-segmented__btn--active", draft.theme !== "obsidian");
+        }
+        if (oBtn) {
+          oBtn.classList.toggle("settings-segmented__btn--active", draft.theme === "obsidian");
+        }
+      }
+
+      function setToggleVisual(id, enabled) {
+        var btn = document.getElementById(id);
+        if (!btn) return;
+        var active = Boolean(enabled);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+        var dot = btn.querySelector(".telemetry-dot");
+        var label = btn.querySelector("span:last-child");
+        if (dot) dot.classList.toggle("telemetry-dot--muted", !active);
+        if (label) label.textContent = active ? "ENABLED" : "DISABLED";
+      }
+
+      function syncPresetHighlight() {
+        var tpl = String(draft.search_engine_template || "").trim().toLowerCase();
+        var chips = document.querySelectorAll(".settings-preset-btn");
+        for (var i = 0; i < chips.length; i += 1) {
+          var key = chips[i].getAttribute("data-preset");
+          var target = SEARCH_PRESETS[key] ? SEARCH_PRESETS[key].toLowerCase() : "";
+          chips[i].classList.toggle("settings-preset-btn--active", tpl === target);
+        }
+      }
+
+      function updateMetrics() {
+        var mTheme = document.getElementById("metric-theme");
+        if (mTheme) mTheme.textContent = (draft.theme === "obsidian" ? "OBSIDIAN" : "PARCHMENT");
+
+        var mWarm = document.getElementById("metric-warm");
+        if (mWarm) mWarm.textContent = draft.max_warm_tabs + " WARM / " + draft.idle_suspend_secs + "S";
+
+        var mBangs = document.getElementById("metric-bangs");
+        var bangsLen = Array.isArray(draft.search_engines) ? draft.search_engines.length : 0;
+        if (mBangs) mBangs.textContent = bangsLen + (bangsLen === 1 ? " BANG" : " BANGS");
+
+        var mBm = document.getElementById("metric-bookmarks");
+        var bmLen = Array.isArray(draft.bookmarks) ? draft.bookmarks.length : 0;
+        if (mBm) mBm.textContent = bmLen + (bmLen === 1 ? " LINK" : " LINKS");
+      }
+
+      function renderBangsTable() {
+        var tbody = document.getElementById("set-bangs-tbody");
+        var countEl = document.getElementById("set-bangs-count");
+        if (!tbody) return;
+        tbody.textContent = "";
+
+        var list = Array.isArray(draft.search_engines) ? draft.search_engines : [];
+        if (countEl) {
+          countEl.textContent = list.length + (list.length === 1 ? " ENGINE CONFIGURED" : " ENGINES CONFIGURED");
+        }
+
+        if (list.length === 0) {
+          var trEmpty = document.createElement("tr");
+          var tdEmpty = document.createElement("td");
+          tdEmpty.colSpan = 5;
+          tdEmpty.className = "micro micro-muted";
+          tdEmpty.textContent = "NO @ENGINE BANGS CONFIGURED";
+          trEmpty.appendChild(tdEmpty);
+          tbody.appendChild(trEmpty);
+          updateMetrics();
+          return;
+        }
+
+        list.forEach(function (eng, idx) {
+          var tr = document.createElement("tr");
+
+          var tdTrig = document.createElement("td");
+          var chip = document.createElement("span");
+          chip.className = "micro tag-chip tag-chip--cobalt";
+          chip.textContent = "@" + String(eng.trigger || "").toUpperCase();
+          tdTrig.appendChild(chip);
+          tr.appendChild(tdTrig);
+
+          var tdAliases = document.createElement("td");
+          var aliases = Array.isArray(eng.aliases) ? eng.aliases : [];
+          if (aliases.length === 0) {
+            var dash = document.createElement("span");
+            dash.className = "micro micro-muted";
+            dash.textContent = "—";
+            tdAliases.appendChild(dash);
+          } else {
+            var wrap = document.createElement("div");
+            wrap.style.display = "flex";
+            wrap.style.flexWrap = "wrap";
+            wrap.style.gap = "5px";
+            aliases.forEach(function (al) {
+              var alChip = document.createElement("span");
+              alChip.className = "micro tag-chip";
+              alChip.textContent = "@" + String(al).toUpperCase();
+              wrap.appendChild(alChip);
+            });
+            tdAliases.appendChild(wrap);
+          }
+          tr.appendChild(tdAliases);
+
+          var tdName = document.createElement("td");
+          var nameSpan = document.createElement("span");
+          nameSpan.className = "table-title";
+          nameSpan.textContent = eng.name || eng.trigger || "Engine";
+          tdName.appendChild(nameSpan);
+          tr.appendChild(tdName);
+
+          var tdTpl = document.createElement("td");
+          var code = document.createElement("code");
+          code.textContent = String(eng.url_template || "");
+          tdTpl.appendChild(code);
+          tr.appendChild(tdTpl);
+
+          var tdAct = document.createElement("td");
+          var rmBtn = document.createElement("button");
+          rmBtn.type = "button";
+          rmBtn.className = "bar-btn micro";
+          rmBtn.textContent = "[ REMOVE ]";
+          rmBtn.addEventListener("click", function () {
+            draft.search_engines.splice(idx, 1);
+            renderBangsTable();
+            setDirty(true);
+          });
+          tdAct.appendChild(rmBtn);
+          tr.appendChild(tdAct);
+
+          tbody.appendChild(tr);
+        });
+
+        updateMetrics();
+      }
+
+      function renderBookmarksTable() {
+        var tbody = document.getElementById("set-bookmarks-tbody");
+        var countEl = document.getElementById("set-bookmarks-count");
+        if (!tbody) return;
+        tbody.textContent = "";
+
+        var list = Array.isArray(draft.bookmarks) ? draft.bookmarks : [];
+        if (countEl) {
+          countEl.textContent = list.length + (list.length === 1 ? " BOOKMARK CONFIGURED" : " BOOKMARKS CONFIGURED");
+        }
+
+        if (list.length === 0) {
+          var trEmpty = document.createElement("tr");
+          var tdEmpty = document.createElement("td");
+          tdEmpty.colSpan = 5;
+          tdEmpty.className = "micro micro-muted";
+          tdEmpty.textContent = "NO READING ROOM BOOKMARKS CONFIGURED";
+          trEmpty.appendChild(tdEmpty);
+          tbody.appendChild(trEmpty);
+          updateMetrics();
+          return;
+        }
+
+        list.forEach(function (bm, idx) {
+          var tr = document.createElement("tr");
+
+          var tdNum = document.createElement("td");
+          tdNum.className = "micro micro-muted";
+          tdNum.textContent = String(idx + 1).padStart(2, "0");
+          tr.appendChild(tdNum);
+
+          var tdLabel = document.createElement("td");
+          var labelSpan = document.createElement("span");
+          labelSpan.className = "table-title";
+          labelSpan.textContent = bm.label || bm.url || "Untitled";
+          tdLabel.appendChild(labelSpan);
+          tr.appendChild(tdLabel);
+
+          var tdUrl = document.createElement("td");
+          var code = document.createElement("code");
+          code.textContent = bm.url || "";
+          tdUrl.appendChild(code);
+          tr.appendChild(tdUrl);
+
+          var tdTag = document.createElement("td");
+          var tag = document.createElement("span");
+          tag.className = "micro tag-chip";
+          tag.textContent = String(bm.tag || "SAVED").toUpperCase();
+          tdTag.appendChild(tag);
+          tr.appendChild(tdTag);
+
+          var tdAct = document.createElement("td");
+          var rmBtn = document.createElement("button");
+          rmBtn.type = "button";
+          rmBtn.className = "bar-btn micro";
+          rmBtn.textContent = "[ REMOVE ]";
+          rmBtn.addEventListener("click", function () {
+            draft.bookmarks.splice(idx, 1);
+            renderBookmarksTable();
+            setDirty(true);
+          });
+          tdAct.appendChild(rmBtn);
+          tr.appendChild(tdAct);
+
+          tbody.appendChild(tr);
+        });
+
+        updateMetrics();
+      }
+
+      function populateFormFromDraft() {
+        syncThemeControl();
+
+        var homepageEl = document.getElementById("cfg-homepage");
+        if (homepageEl) homepageEl.value = draft.homepage || "drieice://newtab";
+
+        var maxWarmEl = document.getElementById("cfg-max-warm");
+        if (maxWarmEl) maxWarmEl.value = String(draft.max_warm_tabs);
+
+        var idleEl = document.getElementById("cfg-idle-secs");
+        if (idleEl) idleEl.value = String(draft.idle_suspend_secs);
+
+        var repoEl = document.getElementById("cfg-update-repo");
+        if (repoEl) repoEl.value = draft.update_repo || "hsiang086/DrieIce";
+
+        var searchEl = document.getElementById("cfg-search-template");
+        if (searchEl) searchEl.value = draft.search_engine_template || SEARCH_PRESETS.ddg;
+
+        setToggleVisual("cfg-auto-hide-tab", draft.auto_hide_single_tab);
+        setToggleVisual("cfg-restore-session", draft.restore_session);
+        setToggleVisual("cfg-blocker-enabled", draft.blocker_enabled);
+        setToggleVisual("cfg-ephemeral-default", draft.ephemeral_by_default);
+        setToggleVisual("cfg-record-history", draft.record_history);
+        setToggleVisual("cfg-auto-updates", draft.auto_check_updates);
+
+        syncPresetHighlight();
+        renderBangsTable();
+        renderBookmarksTable();
+        updateMetrics();
+      }
+
+      function hydrateFromState(state) {
+        if (!state || typeof state !== "object") return;
+
+        var versionTag = formatVersionTag(state.version);
+        if (versionTag) {
+          var upper = versionTag.toUpperCase();
+          var telVer = document.getElementById("set-telemetry-version");
+          if (telVer) telVer.textContent = upper;
+          var kicker = document.getElementById("set-hero-kicker");
+          if (kicker) kicker.textContent = "EDITION SETTINGS · LOCAL JSON CONFIGURATION · " + upper;
+          var footer = document.getElementById("set-footer-version");
+          if (footer) footer.textContent = "DRIEICE " + upper + " // SETTINGS FOLIO (DRIEICE://SETTINGS)";
+        }
+
+        var telRss = document.getElementById("set-telemetry-rss");
+        if (telRss) {
+          telRss.textContent =
+            typeof state.rss_mb === "number" && isFinite(state.rss_mb)
+              ? "RSS: " + state.rss_mb.toFixed(1) + " MB"
+              : "RSS: — MB";
+        }
+
+        var telRules = document.getElementById("set-telemetry-rules");
+        if (telRules) {
+          telRules.textContent =
+            typeof state.blocker_rule_count === "number"
+              ? "RULES: " + state.blocker_rule_count
+              : "RULES: —";
+        }
+
+        var cfg = state.config && typeof state.config === "object" ? state.config : {};
+        var configPath = cfg.config_path || state.config_path || "~/.config/drieice/config.json";
+        var pathEl = document.getElementById("set-config-path");
+        var heroPathEl = document.getElementById("set-hero-path");
+        if (pathEl) pathEl.textContent = configPath;
+        if (heroPathEl) heroPathEl.textContent = configPath;
+
+        var resolvedTheme = cfg.theme || state.theme || draft.theme || "parchment";
+        applyTheme(resolvedTheme);
+
+        // Only overwrite the editing form when there are no unsaved edits in progress.
+        if (!isDirty) {
+          draft = {
+            search_engine_template:
+              typeof cfg.search_engine_template === "string" && cfg.search_engine_template.trim()
+                ? cfg.search_engine_template
+                : DEFAULT_CONFIG.search_engine_template,
+            homepage:
+              typeof cfg.homepage === "string" && cfg.homepage.trim()
+                ? cfg.homepage
+                : DEFAULT_CONFIG.homepage,
+            max_warm_tabs:
+              typeof cfg.max_warm_tabs === "number"
+                ? cfg.max_warm_tabs
+                : (typeof state.max_warm_tabs === "number" ? state.max_warm_tabs : DEFAULT_CONFIG.max_warm_tabs),
+            idle_suspend_secs:
+              typeof cfg.idle_suspend_secs === "number"
+                ? cfg.idle_suspend_secs
+                : (typeof state.idle_suspend_secs === "number" ? state.idle_suspend_secs : DEFAULT_CONFIG.idle_suspend_secs),
+            blocker_enabled:
+              typeof cfg.blocker_enabled === "boolean" ? cfg.blocker_enabled : DEFAULT_CONFIG.blocker_enabled,
+            auto_hide_single_tab:
+              typeof cfg.auto_hide_single_tab === "boolean" ? cfg.auto_hide_single_tab : DEFAULT_CONFIG.auto_hide_single_tab,
+            ephemeral_by_default:
+              typeof cfg.ephemeral_by_default === "boolean" ? cfg.ephemeral_by_default : DEFAULT_CONFIG.ephemeral_by_default,
+            theme: resolvedTheme === "obsidian" ? "obsidian" : "parchment",
+            bookmarks: Array.isArray(cfg.bookmarks)
+              ? cloneConfig(cfg.bookmarks)
+              : (Array.isArray(state.bookmarks) ? cloneConfig(state.bookmarks) : cloneConfig(DEFAULT_CONFIG.bookmarks)),
+            search_engines: Array.isArray(cfg.search_engines)
+              ? cloneConfig(cfg.search_engines)
+              : (Array.isArray(state.search_engines) ? cloneConfig(state.search_engines) : cloneConfig(DEFAULT_CONFIG.search_engines)),
+            auto_check_updates:
+              typeof cfg.auto_check_updates === "boolean" ? cfg.auto_check_updates : DEFAULT_CONFIG.auto_check_updates,
+            update_repo:
+              typeof cfg.update_repo === "string" && cfg.update_repo.trim()
+                ? cfg.update_repo
+                : DEFAULT_CONFIG.update_repo,
+            restore_session:
+              typeof cfg.restore_session === "boolean" ? cfg.restore_session : DEFAULT_CONFIG.restore_session,
+            record_history:
+              typeof cfg.record_history === "boolean" ? cfg.record_history : DEFAULT_CONFIG.record_history
+          };
+          populateFormFromDraft();
+        }
+      }
+
+      function collectPayload() {
+        var rawHomepage = (document.getElementById("cfg-homepage")?.value || "").trim();
+        var homepageVal = rawHomepage ? normalizeUrlInput(rawHomepage) : "drieice://newtab";
+        var rawSearch = (document.getElementById("cfg-search-template")?.value || "").trim();
+        var searchVal = rawSearch ? normalizeUrlInput(rawSearch) : SEARCH_PRESETS.ddg;
+        var repoVal = (document.getElementById("cfg-update-repo")?.value || "").trim() || "hsiang086/DrieIce";
+
+        var maxWarmRaw = parseInt(document.getElementById("cfg-max-warm")?.value || "3", 10);
+        var maxWarm = isFinite(maxWarmRaw) ? Math.max(0, Math.min(12, maxWarmRaw)) : 3;
+
+        var idleRaw = parseInt(document.getElementById("cfg-idle-secs")?.value || "120", 10);
+        var idleSecs = isFinite(idleRaw) ? Math.max(30, Math.min(3600, idleRaw)) : 120;
+
+        draft.homepage = homepageVal;
+        draft.search_engine_template = searchVal;
+        draft.update_repo = repoVal;
+        draft.max_warm_tabs = maxWarm;
+        draft.idle_suspend_secs = idleSecs;
+
+        return {
+          search_engine_template: draft.search_engine_template,
+          homepage: draft.homepage,
+          max_warm_tabs: draft.max_warm_tabs,
+          idle_suspend_secs: draft.idle_suspend_secs,
+          blocker_enabled: Boolean(draft.blocker_enabled),
+          auto_hide_single_tab: Boolean(draft.auto_hide_single_tab),
+          ephemeral_by_default: Boolean(draft.ephemeral_by_default),
+          theme: draft.theme === "obsidian" ? "obsidian" : "parchment",
+          bookmarks: (Array.isArray(draft.bookmarks) ? draft.bookmarks : []).map(function (b) {
+            return {
+              label: String(b.label || "").trim() || String(b.url || "").trim(),
+              url: String(b.url || "").trim(),
+              tag: String(b.tag || "SAVED").trim().toUpperCase() || "SAVED"
+            };
+          }),
+          search_engines: (Array.isArray(draft.search_engines) ? draft.search_engines : []).map(function (e) {
+            var tpl = String(e.url_template || "").trim();
+            return {
+              trigger: String(e.trigger || "").trim().replace(/^@+/, "").toLowerCase(),
+              aliases: Array.isArray(e.aliases) ? e.aliases.slice() : [],
+              name: String(e.name || e.trigger || "").trim(),
+              url_template: tpl,
+              home_url: String(e.home_url || "").trim() || deriveHomeUrl(tpl)
+            };
+          }),
+          auto_check_updates: Boolean(draft.auto_check_updates),
+          update_repo: draft.update_repo,
+          restore_session: Boolean(draft.restore_session),
+          record_history: Boolean(draft.record_history)
+        };
+      }
+
+      function saveSettings() {
+        var configPayload = collectPayload();
+        populateFormFromDraft();
+        postNative({ action: "save_settings", config: configPayload });
+        setDirty(false, "SETTINGS SAVED TO CONFIG.JSON");
+      }
+
+      function refreshState() {
+        return fetch("/api/state.json", { cache: "no-store" })
+          .then(function (resp) {
+            if (!resp.ok) throw new Error("state HTTP " + resp.status);
+            return resp.json();
+          })
+          .then(hydrateFromState)
+          .catch(function () {});
+      }
+
+      function loadManifest() {
+        fetch("/assets/art/manifest.json", { cache: "force-cache" })
+          .then(function (resp) {
+            if (!resp.ok) throw new Error("manifest HTTP " + resp.status);
+            return resp.json();
+          })
+          .then(function (manifest) {
+            if (manifest.hero) {
+              var h = manifest.hero;
+              var ht = document.getElementById("set-hero-title");
+              var hm = document.getElementById("set-hero-meta");
+              var hi = document.getElementById("set-hero-id");
+              var hl = document.getElementById("set-hero-license");
+              if (ht && h.title) ht.textContent = h.title;
+              if (hm) hm.textContent = [h.artist, h.date, h.institution].filter(Boolean).join(" · ").toUpperCase();
+              if (hi && h.object_id) hi.textContent = h.object_id.toUpperCase();
+              if (hl && h.license) hl.textContent = h.license.toUpperCase();
+            }
+
+            var plates = [
+              { key: "arch", num: "PLATE I", bar: "set-arch-bar", id: "set-arch-id", title: "set-arch-title", meta: "set-arch-meta", inst: "set-arch-inst", lic: "set-arch-lic" },
+              { key: "systems", num: "PLATE II", bar: "set-systems-bar", id: "set-systems-id", title: "set-systems-title", meta: "set-systems-meta", inst: "set-systems-inst", lic: "set-systems-lic" },
+              { key: "astro", num: "PLATE III", bar: "set-astro-bar", id: "set-astro-id", title: "set-astro-title", meta: "set-astro-meta", inst: "set-astro-inst", lic: "set-astro-lic" }
+            ];
+
+            plates.forEach(function (p) {
+              var entry = manifest[p.key];
+              if (!entry) return;
+              var barEl = document.getElementById(p.bar);
+              var idEl = document.getElementById(p.id);
+              var titleEl = document.getElementById(p.title);
+              var metaEl = document.getElementById(p.meta);
+              var instEl = document.getElementById(p.inst);
+              var licEl = document.getElementById(p.lic);
+              if (barEl) {
+                barEl.textContent = [p.num, entry.artist, entry.date].filter(Boolean).join(" · ").toUpperCase();
+              }
+              if (idEl && entry.object_id) idEl.textContent = entry.object_id.toUpperCase();
+              if (titleEl && entry.title) titleEl.textContent = entry.title;
+              if (metaEl) {
+                metaEl.textContent = [entry.artist, entry.date, entry.medium].filter(Boolean).join(" · ").toUpperCase();
+              }
+              if (instEl && entry.institution) instEl.textContent = entry.institution.toUpperCase();
+              if (licEl && entry.license) licEl.textContent = entry.license.toUpperCase();
+            });
+          })
+          .catch(function () {});
+      }
+
+      // Expose native runtime callbacks.
+      window.__drieiceSetTheme = applyTheme;
+      window.__drieiceRefreshState = refreshState;
+
+      // Wire masthead navigation & theme toggle.
+      document.getElementById("btn-newtab")?.addEventListener("click", function () {
+        if (!postNative({ action: "navigate", input: "drieice://newtab" })) {
+          window.location.href = "drieice://newtab";
+        }
+      });
+
+      document.getElementById("btn-system")?.addEventListener("click", function () {
+        if (!postNative({ action: "navigate", input: "drieice://system" })) {
+          window.location.href = "drieice://system";
+        }
+      });
+
+      document.getElementById("btn-theme")?.addEventListener("click", function () {
+        if (!postNative({ action: "toggle_theme" })) {
+          applyTheme(draft.theme === "obsidian" ? "parchment" : "obsidian");
+        }
+      });
+
+      // Wire segmented theme preference buttons.
+      document.getElementById("theme-opt-parchment")?.addEventListener("click", function () {
+        if (draft.theme !== "parchment") {
+          applyTheme("parchment");
+          setDirty(true);
+        }
+      });
+
+      document.getElementById("theme-opt-obsidian")?.addEventListener("click", function () {
+        if (draft.theme !== "obsidian") {
+          applyTheme("obsidian");
+          setDirty(true);
+        }
+      });
+
+      // Wire boolean toggles.
+      var toggleBindings = [
+        { id: "cfg-auto-hide-tab", key: "auto_hide_single_tab" },
+        { id: "cfg-restore-session", key: "restore_session" },
+        { id: "cfg-blocker-enabled", key: "blocker_enabled" },
+        { id: "cfg-ephemeral-default", key: "ephemeral_by_default" },
+        { id: "cfg-record-history", key: "record_history" },
+        { id: "cfg-auto-updates", key: "auto_check_updates" }
+      ];
+
+      toggleBindings.forEach(function (binding) {
+        var el = document.getElementById(binding.id);
+        if (!el) return;
+        el.addEventListener("click", function () {
+          draft[binding.key] = !draft[binding.key];
+          setToggleVisual(binding.id, draft[binding.key]);
+          setDirty(true);
+        });
+      });
+
+      // Wire text & numeric inputs.
+      ["cfg-homepage", "cfg-max-warm", "cfg-idle-secs", "cfg-update-repo", "cfg-search-template"].forEach(function (id) {
+        var input = document.getElementById(id);
+        if (!input) return;
+        input.addEventListener("input", function () {
+          if (id === "cfg-search-template") {
+            draft.search_engine_template = input.value;
+            syncPresetHighlight();
+          } else if (id === "cfg-max-warm") {
+            var n = parseInt(input.value, 10);
+            if (isFinite(n)) draft.max_warm_tabs = Math.max(0, Math.min(12, n));
+            updateMetrics();
+          } else if (id === "cfg-idle-secs") {
+            var s = parseInt(input.value, 10);
+            if (isFinite(s)) draft.idle_suspend_secs = Math.max(30, Math.min(3600, s));
+            updateMetrics();
+          } else if (id === "cfg-homepage") {
+            draft.homepage = input.value;
+          } else if (id === "cfg-update-repo") {
+            draft.update_repo = input.value;
+          }
+          setDirty(true);
+        });
+      });
+
+      // Wire one-click search preset chips.
+      var presetBtns = document.querySelectorAll(".settings-preset-btn");
+      for (var p = 0; p < presetBtns.length; p += 1) {
+        presetBtns[p].addEventListener("click", function (ev) {
+          var key = ev.currentTarget.getAttribute("data-preset");
+          if (!SEARCH_PRESETS[key]) return;
+          draft.search_engine_template = SEARCH_PRESETS[key];
+          var searchEl = document.getElementById("cfg-search-template");
+          if (searchEl) searchEl.value = draft.search_engine_template;
+          syncPresetHighlight();
+          setDirty(true);
+        });
+      }
+
+      // Wire Add @engine Bang form.
+      document.getElementById("form-add-bang")?.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var trigInput = document.getElementById("add-bang-trigger");
+        var aliasInput = document.getElementById("add-bang-aliases");
+        var nameInput = document.getElementById("add-bang-name");
+        var tplInput = document.getElementById("add-bang-template");
+
+        var trigger = (trigInput?.value || "").trim().replace(/^@+/, "").toLowerCase();
+        var rawTpl = (tplInput?.value || "").trim();
+        if (!trigger || !rawTpl) return;
+
+        var urlTemplate = normalizeUrlInput(rawTpl);
+        var aliases = (aliasInput?.value || "")
+          .split(",")
+          .map(function (s) { return s.trim().replace(/^@+/, "").toLowerCase(); })
+          .filter(function (s) { return s.length > 0 && s !== trigger; });
+        var name = (nameInput?.value || "").trim() || trigger;
+
+        draft.search_engines = (draft.search_engines || []).filter(function (e) {
+          return String(e.trigger || "").toLowerCase() !== trigger;
+        });
+        draft.search_engines.push({
+          trigger: trigger,
+          aliases: aliases,
+          name: name,
+          url_template: urlTemplate,
+          home_url: deriveHomeUrl(urlTemplate)
+        });
+
+        if (trigInput) trigInput.value = "";
+        if (aliasInput) aliasInput.value = "";
+        if (nameInput) nameInput.value = "";
+        if (tplInput) tplInput.value = "";
+
+        renderBangsTable();
+        setDirty(true);
+      });
+
+      // Wire Add Bookmark form.
+      document.getElementById("form-add-bookmark")?.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var labelInput = document.getElementById("add-bm-label");
+        var urlInput = document.getElementById("add-bm-url");
+        var tagInput = document.getElementById("add-bm-tag");
+
+        var rawUrl = (urlInput?.value || "").trim();
+        if (!rawUrl) return;
+        var url = normalizeUrlInput(rawUrl);
+        var label = (labelInput?.value || "").trim() || rawUrl;
+        var tag = (tagInput?.value || "").trim().toUpperCase() || "SAVED";
+
+        draft.bookmarks = draft.bookmarks || [];
+        draft.bookmarks.push({ label: label, url: url, tag: tag });
+
+        if (labelInput) labelInput.value = "";
+        if (urlInput) urlInput.value = "";
+        if (tagInput) tagInput.value = "";
+
+        renderBookmarksTable();
+        setDirty(true);
+      });
+
+      // Wire Save & Reset controls.
+      document.getElementById("btn-save-settings")?.addEventListener("click", saveSettings);
+      document.getElementById("btn-save-top")?.addEventListener("click", saveSettings);
+
+      var confirmStrip = document.getElementById("reset-confirm-strip");
+      document.getElementById("btn-reset-defaults")?.addEventListener("click", function () {
+        if (confirmStrip) confirmStrip.hidden = false;
+      });
+      document.getElementById("btn-reset-cancel")?.addEventListener("click", function () {
+        if (confirmStrip) confirmStrip.hidden = true;
+      });
+      document.getElementById("btn-reset-confirm")?.addEventListener("click", function () {
+        if (confirmStrip) confirmStrip.hidden = true;
+        isDirty = false;
+        draft = cloneConfig(DEFAULT_CONFIG);
+        applyTheme(draft.theme);
+        populateFormFromDraft();
+        postNative({ action: "reset_settings" });
+        setDirty(false, "FACTORY DEFAULTS RESTORED");
+      });
+
+      // Initial hydration.
+      populateFormFromDraft();
+      loadManifest();
+      refreshState();
+    })();
+  </script>
+</body>
+</html>

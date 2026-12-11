@@ -19,22 +19,85 @@ use objc2_foundation::{
     NSString, NSTimer, NSURLRequest, NSURLResponse, NSURL,
 };
 use objc2_web_kit::{
-    WKContentRuleList, WKDownload, WKFindConfiguration, WKFindResult, WKFrameInfo,
-    WKFullscreenState, WKInactiveSchedulingPolicy, WKNavigation, WKNavigationAction,
-    WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
+    WKContentRuleList, WKContentWorld, WKDownload, WKFindConfiguration, WKFindResult, WKFrameInfo,
+    WKFullscreenState, WKInactiveSchedulingPolicy, WKMediaPlaybackState, WKNavigation,
+    WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKNavigationType, WKOpenPanelParameters, WKScriptMessage,
-    WKScriptMessageHandler, WKUIDelegate, WKURLSchemeHandler, WKUserContentController, WKWebView,
-    WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
+    WKScriptMessageHandler, WKUIDelegate, WKURLSchemeHandler, WKUserContentController,
+    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
+    WKWebsiteDataStore, WKWindowFeatures,
 };
 
 use crate::core::tabs::TabId;
 use crate::platform::macos::scheme_handler::DrieIceSchemeHandler;
 
 const SCRIPT_HANDLER_NAME: &str = "drieice";
+const SCRIPT_CLIENT_HANDLER_NAME: &str = "drieiceClient";
 const INTERNAL_SCHEME: &str = "drieice";
+const READER_HOST: &str = "reader";
 const FULLSCREEN_EXIT_TIMEOUT_SECS: f64 = 0.35;
 
 type OnceCallback = Box<dyn FnOnce()>;
+
+const DOM_MUTE_FALLBACK_ON_JS: &str = r#"(function(){
+  try {
+    function muteEl(el) {
+      if (!el || typeof el.muted === 'undefined') return;
+      if (!el.muted) el.muted = true;
+    }
+    function sweep(root) {
+      if (!root || !root.querySelectorAll) return;
+      var nodes = root.querySelectorAll('audio, video');
+      for (var i = 0; i < nodes.length; i++) muteEl(nodes[i]);
+    }
+    sweep(document);
+    if (!globalThis.__drieiceMuteObserver) {
+      var obs = new MutationObserver(function(muts) {
+        for (var i = 0; i < muts.length; i++) {
+          var added = muts[i].addedNodes;
+          for (var j = 0; j < added.length; j++) {
+            var n = added[j];
+            if (n && n.nodeType === 1) {
+              if (n.tagName === 'AUDIO' || n.tagName === 'VIDEO') muteEl(n);
+              sweep(n);
+            }
+          }
+        }
+      });
+      if (document.documentElement) {
+        obs.observe(document.documentElement, { childList: true, subtree: true });
+      }
+      globalThis.__drieiceMuteObserver = obs;
+    }
+    if (!globalThis.__drieiceMutePlayListener) {
+      var onMedia = function(ev) {
+        var t = ev && ev.target;
+        if (t && (t.tagName === 'AUDIO' || t.tagName === 'VIDEO')) muteEl(t);
+      };
+      document.addEventListener('play', onMedia, true);
+      document.addEventListener('volumechange', onMedia, true);
+      globalThis.__drieiceMutePlayListener = onMedia;
+    }
+  } catch (_) {}
+})();"#;
+
+const DOM_MUTE_FALLBACK_OFF_JS: &str = r#"(function(){
+  try {
+    if (globalThis.__drieiceMuteObserver) {
+      globalThis.__drieiceMuteObserver.disconnect();
+      globalThis.__drieiceMuteObserver = null;
+    }
+    if (globalThis.__drieiceMutePlayListener) {
+      document.removeEventListener('play', globalThis.__drieiceMutePlayListener, true);
+      document.removeEventListener('volumechange', globalThis.__drieiceMutePlayListener, true);
+      globalThis.__drieiceMutePlayListener = null;
+    }
+    var nodes = document.querySelectorAll('audio, video');
+    for (var i = 0; i < nodes.length; i++) {
+      nodes[i].muted = false;
+    }
+  } catch (_) {}
+})();"#;
 
 const EXIT_FULLSCREEN_JS: &str = r#"(function(){
   try {
@@ -88,14 +151,24 @@ pub enum WebViewEvent {
     WindowOpen {
         url: String,
     },
-    /// JSON command payload sent strictly from a `drieice://` origin via
+    /// JSON command payload sent strictly from a non-reader `drieice://` origin via
     /// `window.webkit.messageHandlers.drieice.postMessage(...)`.
     InternalAction(String),
+    /// JSON command payload sent strictly from `drieice://reader` via
+    /// `window.webkit.messageHandlers.drieice.postMessage(...)` (isolated from
+    /// privileged `InternalAction` system controls).
+    ReaderAction(String),
+    /// JSON command payload sent strictly from `WKContentWorld::defaultClientWorld`
+    /// in the main frame via `window.webkit.messageHandlers.drieiceClient.postMessage(...)`.
+    ClientAction(String),
     /// Emitted when WebKit's HTML5 Element Fullscreen state transitions between
     /// active fullscreen (`true`) and `WKFullscreenState::NotInFullscreen` (`false`).
     FullscreenChanged(bool),
     /// Emitted when WebKit initiates a file download (`WKDownload`) via navigation action or response.
     DownloadStarted(Retained<WKDownload>),
+    /// Emitted from `didCommitNavigation:` for non-error URLs so overlays (Link Hints / Reader Mode)
+    /// can be dismissed cleanly on navigation.
+    NavigationStarted,
     /// Emitted when a non-error main-frame navigation completes so local history can be recorded.
     NavigationCommitted {
         url: String,
@@ -169,6 +242,7 @@ struct WebViewBridgeIvars {
     on_event: Rc<dyn Fn(TabId, WebViewEvent)>,
     active: Cell<bool>,
     in_fullscreen: Cell<bool>,
+    muted: Cell<bool>,
     fullscreen_exit_waiters: RefCell<Vec<FullscreenWaiter>>,
     last_failed_url: RefCell<Option<String>>,
 }
@@ -179,7 +253,8 @@ define_class!(
     // - `WebViewBridge` does not implement `Drop` and holds no strong reference to `WKWebView`,
     //   preventing retain cycles.
     // - `WKUserContentController` retains script message handlers; `WebViewHost::teardown`
-    //   unregisters `"drieice"` before drop to break the reference cleanly.
+    //   unregisters both `"drieice"` (pageWorld) and `"drieiceClient"` (defaultClientWorld)
+    //   before drop to break the references cleanly.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "DrieIceWebViewBridge"]
@@ -288,19 +363,56 @@ define_class!(
                 return;
             }
 
-            // SECURITY BOUNDARY: Only accept native bridge messages originating from `drieice://`.
-            // Silently ignore all `http://`, `https://`, `file://`, or other origins.
-            // SAFETY: Reading `WKScriptMessage.frameInfo.securityOrigin.protocol` on main thread.
-            let protocol = unsafe { message.frameInfo().securityOrigin().protocol() }.to_string();
-            if !protocol.eq_ignore_ascii_case(INTERNAL_SCHEME) {
+            // SAFETY: Reading `WKScriptMessage` properties on the main thread.
+            let (name, frame_info, world, body) = unsafe {
+                (
+                    message.name().to_string(),
+                    message.frameInfo(),
+                    message.world(),
+                    message.body(),
+                )
+            };
+
+            let Some(ns_str) = body.downcast_ref::<NSString>() else {
+                return;
+            };
+            let payload = ns_str.to_string();
+            if payload.is_empty() {
                 return;
             }
 
-            // SAFETY: Reading `WKScriptMessage.body` on main thread.
-            let body = unsafe { message.body() };
-            if let Some(ns_str) = body.downcast_ref::<NSString>() {
-                let payload = ns_str.to_string();
-                if !payload.is_empty() {
+            if name == SCRIPT_CLIENT_HANDLER_NAME {
+                // SECURITY BOUNDARY: Only accept client-world bridge messages originating from
+                // `WKContentWorld::defaultClientWorld` and the main frame.
+                let mtm = self.mtm();
+                // SAFETY: Comparing `WKContentWorld` and inspecting `WKFrameInfo.isMainFrame` on main thread.
+                let (is_client_world, is_main_frame) = unsafe {
+                    let expected = WKContentWorld::defaultClientWorld(mtm);
+                    let expected_obj: &AnyObject = &expected;
+                    (world.isEqual(Some(expected_obj)), frame_info.isMainFrame())
+                };
+                if is_client_world && is_main_frame {
+                    self.emit(WebViewEvent::ClientAction(payload));
+                }
+                return;
+            }
+
+            if name == SCRIPT_HANDLER_NAME {
+                // SECURITY BOUNDARY: Only accept native bridge messages originating from `drieice://`.
+                // Silently ignore all `http://`, `https://`, `file://`, or other origins.
+                // Isolate `drieice://reader` into `ReaderAction` so reader documents can never
+                // invoke privileged `InternalAction` system controls.
+                // SAFETY: Reading `WKScriptMessage.frameInfo.securityOrigin` on main thread.
+                let (protocol, host) = unsafe {
+                    let origin = frame_info.securityOrigin();
+                    (origin.protocol().to_string(), origin.host().to_string())
+                };
+                if !protocol.eq_ignore_ascii_case(INTERNAL_SCHEME) {
+                    return;
+                }
+                if host.eq_ignore_ascii_case(READER_HOST) {
+                    self.emit(WebViewEvent::ReaderAction(payload));
+                } else {
                     self.emit(WebViewEvent::InternalAction(payload));
                 }
             }
@@ -528,6 +640,21 @@ define_class!(
                 .unwrap_or_default();
             if !committed_url.starts_with("drieice://error") {
                 *self.ivars().last_failed_url.borrow_mut() = None;
+                self.emit(WebViewEvent::NavigationStarted);
+            }
+            if self.ivars().muted.get() && !supports_native_page_mute(web_view) {
+                let mtm = web_view.mtm();
+                let ns_script = NSString::from_str(DOM_MUTE_FALLBACK_ON_JS);
+                // SAFETY: Main-thread JS evaluation in `WKContentWorld::defaultClientWorld`.
+                unsafe {
+                    let client_world = WKContentWorld::defaultClientWorld(mtm);
+                    web_view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                        &ns_script,
+                        None,
+                        &client_world,
+                        None,
+                    );
+                }
             }
         }
 
@@ -716,6 +843,7 @@ impl WebViewBridge {
             on_event,
             active: Cell::new(true),
             in_fullscreen: Cell::new(false),
+            muted: Cell::new(false),
             fullscreen_exit_waiters: RefCell::new(Vec::new()),
             last_failed_url: RefCell::new(None),
         });
@@ -731,6 +859,10 @@ impl WebViewBridge {
 
     fn deactivate(&self) {
         self.ivars().active.set(false);
+    }
+
+    fn set_muted(&self, muted: bool) {
+        self.ivars().muted.set(muted);
     }
 
     fn push_fullscreen_waiter(
@@ -817,6 +949,10 @@ fn response_has_attachment_disposition(response: &NSURLResponse) -> bool {
     false
 }
 
+fn supports_native_page_mute(web_view: &WKWebView) -> bool {
+    web_view.respondsToSelector(sel!(_setPageMuted:))
+}
+
 /// Owns a live `WKWebView`, its per-tab `WKUserContentController`, and its
 /// KVO/delegate/script-handler bridge. Guarantees safe, idempotent teardown before
 /// drop so AppKit/WebKit never raise `NSInternalInconsistencyException` or leak cycles.
@@ -825,6 +961,7 @@ pub struct WebViewHost {
     user_content_controller: Retained<WKUserContentController>,
     bridge: Retained<WebViewBridge>,
     developer_extras_enabled: Cell<bool>,
+    muted: Cell<bool>,
     torn_down: bool,
 }
 
@@ -852,6 +989,14 @@ impl WebViewHost {
                 ProtocolObject::from_ref(&*bridge);
             let handler_name = NSString::from_str(SCRIPT_HANDLER_NAME);
             ucc.addScriptMessageHandler_name(script_handler, &handler_name);
+
+            let client_handler_name = NSString::from_str(SCRIPT_CLIENT_HANDLER_NAME);
+            let client_world = WKContentWorld::defaultClientWorld(mtm);
+            ucc.addScriptMessageHandler_contentWorld_name(
+                script_handler,
+                &client_world,
+                &client_handler_name,
+            );
             config.setUserContentController(&ucc);
 
             if let Some(handler) = scheme_handler {
@@ -910,6 +1055,7 @@ impl WebViewHost {
             user_content_controller,
             bridge,
             developer_extras_enabled: Cell::new(false),
+            muted: Cell::new(false),
             torn_down: false,
         }
     }
@@ -1021,6 +1167,121 @@ impl WebViewHost {
         unsafe {
             self.web_view
                 .evaluateJavaScript_completionHandler(&ns_script, None);
+        }
+    }
+
+    /// Evaluates JavaScript in WebKit's isolated `WKContentWorld::defaultClientWorld` so
+    /// untrusted page scripts cannot tamper with or observe DrieIce helpers (Reader Mode,
+    /// Link Hints, DOM mute fallback).
+    pub fn evaluate_js_in_client_world(&self, script: &str) {
+        if self.torn_down {
+            return;
+        }
+        let mtm = self.web_view.mtm();
+        let ns_script = NSString::from_str(script);
+        // SAFETY: Main-thread JavaScript evaluation in `defaultClientWorld` with no completion handler.
+        unsafe {
+            let client_world = WKContentWorld::defaultClientWorld(mtm);
+            self.web_view
+                .evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                    &ns_script,
+                    None,
+                    &client_world,
+                    None,
+                );
+        }
+    }
+
+    /// Loads an HTML document directly with a custom `base_url` (e.g. `drieice://reader`).
+    pub fn load_html_string(&self, html: &str, base_url: &str) {
+        if self.torn_down {
+            return;
+        }
+        self.bridge.clear_last_failed_url();
+        let ns_html = NSString::from_str(html);
+        let ns_base = if base_url.is_empty() {
+            None
+        } else {
+            NSURL::URLWithString(&NSString::from_str(base_url))
+        };
+        // SAFETY: Main-thread `WKWebView::loadHTMLString:baseURL:`.
+        unsafe {
+            let _ = self
+                .web_view
+                .loadHTMLString_baseURL(&ns_html, ns_base.as_deref());
+        }
+    }
+
+    /// Queries WebKit for whether this web view currently has active media playback
+    /// (`WKMediaPlaybackState::Playing`), invoking `on_result` on the main thread.
+    pub fn request_media_playback_state(&self, on_result: impl FnOnce(bool) + 'static) {
+        if self.torn_down {
+            on_result(false);
+            return;
+        }
+        let callback = RefCell::new(Some(on_result));
+        let block = RcBlock::new(move |state: WKMediaPlaybackState| {
+            if let Some(cb) = callback.borrow_mut().take() {
+                cb(state == WKMediaPlaybackState::Playing);
+            }
+        });
+        // SAFETY: Main-thread `WKWebView::requestMediaPlaybackStateWithCompletionHandler:`
+        // with heap-allocated `RcBlock`.
+        unsafe {
+            self.web_view
+                .requestMediaPlaybackStateWithCompletionHandler(&block);
+        }
+    }
+
+    /// Returns whether this tab is currently muted.
+    pub fn is_muted(&self) -> bool {
+        self.muted.get()
+    }
+
+    /// Mutes or unmutes audio output for this `WKWebView`.
+    ///
+    /// Uses WebKit's native `_setPageMuted:` selector (`_WKMediaMutedStateAudioMuted = 1`)
+    /// when available so HTML5 media, Web Audio API, and cross-origin iframes are silenced
+    /// at the OS audio sink; otherwise falls back to all-frames `defaultClientWorld` DOM
+    /// muting with a `MutationObserver` and `WKUserScript` re-application on navigation.
+    pub fn set_muted(&self, muted: bool) {
+        self.muted.set(muted);
+        self.bridge.set_muted(muted);
+        if self.torn_down {
+            return;
+        }
+
+        if supports_native_page_mute(&self.web_view) {
+            // SAFETY: Guarded by `respondsToSelector(sel!(_setPageMuted:))`.
+            // `_WKMediaMutedStateAudioMuted = 1`, `_WKMediaMutedStateNone = 0`.
+            unsafe {
+                let state: usize = if muted { 1 } else { 0 };
+                let _: () = msg_send![&*self.web_view, _setPageMuted: state];
+            }
+        } else {
+            let mtm = self.web_view.mtm();
+            // SAFETY: Main-thread `WKUserContentController` user script mutation in `defaultClientWorld`.
+            unsafe {
+                self.user_content_controller.removeAllUserScripts();
+                if muted {
+                    let src = NSString::from_str(DOM_MUTE_FALLBACK_ON_JS);
+                    let client_world = WKContentWorld::defaultClientWorld(mtm);
+                    let user_script =
+                        WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                            mtm.alloc(),
+                            &src,
+                            WKUserScriptInjectionTime::AtDocumentEnd,
+                            false,
+                            &client_world,
+                        );
+                    self.user_content_controller.addUserScript(&user_script);
+                }
+            }
+            if muted {
+                self.evaluate_js_in_client_world(DOM_MUTE_FALLBACK_ON_JS);
+            } else {
+                self.evaluate_js_in_client_world(DOM_MUTE_FALLBACK_OFF_JS);
+            }
         }
     }
 
@@ -1207,9 +1468,18 @@ impl WebViewHost {
                 observed.removeObserver_forKeyPath_context(observer, &ns_key, kvo_context());
             }
 
+            let mtm = self.web_view.mtm();
             let handler_name = NSString::from_str(SCRIPT_HANDLER_NAME);
             self.user_content_controller
                 .removeScriptMessageHandlerForName(&handler_name);
+            let client_handler_name = NSString::from_str(SCRIPT_CLIENT_HANDLER_NAME);
+            let client_world = WKContentWorld::defaultClientWorld(mtm);
+            self.user_content_controller
+                .removeScriptMessageHandlerForName_contentWorld(
+                    &client_handler_name,
+                    &client_world,
+                );
+            self.user_content_controller.removeAllUserScripts();
             self.user_content_controller.removeAllContentRuleLists();
 
             self.web_view.setNavigationDelegate(None);

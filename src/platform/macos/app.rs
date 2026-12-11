@@ -412,6 +412,36 @@ define_class!(
             self.dispatch(Command::CheckForUpdates);
         }
 
+        #[unsafe(method(cmdOpenSettings:))]
+        fn cmd_open_settings(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::OpenSettings);
+        }
+
+        #[unsafe(method(cmdToggleReaderMode:))]
+        fn cmd_toggle_reader_mode(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::ToggleReaderMode);
+        }
+
+        #[unsafe(method(cmdToggleLinkHints:))]
+        fn cmd_toggle_link_hints(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::ToggleLinkHints);
+        }
+
+        #[unsafe(method(cmdToggleSplitView:))]
+        fn cmd_toggle_split_view(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::ToggleSplitView);
+        }
+
+        #[unsafe(method(cmdSwitchSplitPane:))]
+        fn cmd_switch_split_pane(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::SwitchSplitPane);
+        }
+
+        #[unsafe(method(cmdToggleMuteTab:))]
+        fn cmd_toggle_mute_tab(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::ToggleMuteTab);
+        }
+
         #[unsafe(method(cmdSwitchTab1:))]
         fn cmd_switch_tab_1(&self, _sender: Option<&AnyObject>) {
             self.dispatch(Command::SwitchToTab(0));
@@ -559,6 +589,15 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
         sel!(cmdCheckForUpdates:),
         "",
         NSEventModifierFlags::empty(),
+        target,
+    );
+    add_action_item(
+        mtm,
+        &app_menu,
+        "Settings…",
+        sel!(cmdOpenSettings:),
+        ",",
+        cmd,
         target,
     );
     app_menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -729,6 +768,44 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
         cmd_shift,
         target,
     );
+    view_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    add_action_item(
+        mtm,
+        &view_menu,
+        "Editorial Reader Mode",
+        sel!(cmdToggleReaderMode:),
+        "r",
+        cmd_opt,
+        target,
+    );
+    add_action_item(
+        mtm,
+        &view_menu,
+        "Keyboard Link Hints",
+        sel!(cmdToggleLinkHints:),
+        "f",
+        cmd_shift,
+        target,
+    );
+    add_action_item(
+        mtm,
+        &view_menu,
+        "Toggle Split View",
+        sel!(cmdToggleSplitView:),
+        "\\",
+        cmd,
+        target,
+    );
+    add_action_item(
+        mtm,
+        &view_menu,
+        "Switch Split Pane",
+        sel!(cmdSwitchSplitPane:),
+        "\\",
+        cmd_opt,
+        target,
+    );
+    view_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_action_item(
         mtm,
         &view_menu,
@@ -802,6 +879,15 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
         sel!(cmdTogglePinTab:),
         "p",
         cmd_shift,
+        target,
+    );
+    add_action_item(
+        mtm,
+        &tabs_menu,
+        "Mute / Unmute Tab",
+        sel!(cmdToggleMuteTab:),
+        "m",
+        cmd,
         target,
     );
     add_action_item(

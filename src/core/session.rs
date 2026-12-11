@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::core::config::config_dir;
 use crate::core::history::atomic_write_json;
-use crate::core::tabs::{TabId, TabRecord};
+use crate::core::tabs::{clamp_split_ratio, TabId, TabRecord};
 
 /// Serializable metadata for a single non-ephemeral tab in a saved session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,11 +19,15 @@ pub struct SavedTab {
 /// Crash-safe persisted browser session (`~/.config/drieice/session.json`).
 ///
 /// Restored tabs other than `active_index` are hydrated lazily (`Suspended`), keeping startup instant.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedSession {
     pub tabs: Vec<SavedTab>,
     pub active_index: usize,
     pub saved_at_epoch_secs: u64,
+    #[serde(default)]
+    pub split_companion_index: Option<usize>,
+    #[serde(default)]
+    pub split_ratio: Option<f64>,
 }
 
 /// Returns the default session file path (`~/.config/drieice/session.json`).
@@ -40,9 +44,24 @@ impl SavedSession {
         active_id: Option<TabId>,
         now_secs: u64,
     ) -> Option<Self> {
+        Self::from_tabs_with_split(tabs, active_id, None, None, now_secs)
+    }
+
+    /// Captures all non-ephemeral tabs into a `SavedSession`, preserving optional split-view
+    /// companion tab index and ratio when both split panes are non-ephemeral and distinct.
+    ///
+    /// Strictly excludes `is_ephemeral == true` tabs. Returns `None` if no non-ephemeral tabs exist.
+    pub fn from_tabs_with_split(
+        tabs: &[TabRecord],
+        active_id: Option<TabId>,
+        split_companion_id: Option<TabId>,
+        split_ratio: Option<f64>,
+        now_secs: u64,
+    ) -> Option<Self> {
         let mut saved_tabs = Vec::with_capacity(tabs.len());
         let mut active_index: Option<usize> = None;
         let mut active_orig_pos: Option<usize> = None;
+        let mut companion_index: Option<usize> = None;
 
         for (orig_idx, tab) in tabs.iter().enumerate() {
             if Some(tab.id) == active_id {
@@ -51,8 +70,12 @@ impl SavedSession {
             if tab.is_ephemeral {
                 continue;
             }
+            let saved_idx = saved_tabs.len();
             if Some(tab.id) == active_id {
-                active_index = Some(saved_tabs.len());
+                active_index = Some(saved_idx);
+            }
+            if split_companion_id == Some(tab.id) {
+                companion_index = Some(saved_idx);
             }
             saved_tabs.push(SavedTab {
                 url: tab.url.clone(),
@@ -77,10 +100,21 @@ impl SavedSession {
             }
         };
 
+        // Keep split state only when both the active tab and companion tab survived filtering
+        // as distinct non-ephemeral tabs.
+        let (resolved_companion, resolved_ratio) = match (active_index, companion_index) {
+            (Some(act), Some(comp)) if comp != act => {
+                (Some(comp), split_ratio.map(clamp_split_ratio))
+            }
+            _ => (None, None),
+        };
+
         Some(Self {
             tabs: saved_tabs,
             active_index: resolved_active,
             saved_at_epoch_secs: now_secs,
+            split_companion_index: resolved_companion,
+            split_ratio: resolved_ratio,
         })
     }
 
@@ -97,6 +131,18 @@ impl SavedSession {
             return None;
         }
         session.active_index = session.active_index.min(session.tabs.len() - 1);
+        if let Some(comp_idx) = session.split_companion_index {
+            let clamped = comp_idx.min(session.tabs.len() - 1);
+            if clamped == session.active_index {
+                session.split_companion_index = None;
+                session.split_ratio = None;
+            } else {
+                session.split_companion_index = Some(clamped);
+                session.split_ratio = session.split_ratio.map(clamp_split_ratio);
+            }
+        } else {
+            session.split_ratio = None;
+        }
         Some(session)
     }
 
@@ -204,6 +250,8 @@ mod tests {
             ],
             active_index: 99, // intentionally out-of-bounds to verify clamping on load
             saved_at_epoch_secs: 42,
+            split_companion_index: None,
+            split_ratio: None,
         };
 
         session.save_to(&path).expect("save should succeed");
@@ -216,6 +264,120 @@ mod tests {
         assert!(SavedSession::load_from(&path).is_none());
         // Second clear is idempotent.
         SavedSession::clear_at(&path).expect("idempotent clear should succeed");
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn from_tabs_with_split_remaps_indices_and_excludes_ephemeral_companions() {
+        let t0 = Instant::now();
+        let mut mgr = TabManager::new(4, 120, true);
+        let a = mgr.open_tab_at("https://a.com", false, true, t0);
+        let priv_tab = mgr.open_tab_at("https://secret.com", true, false, t0);
+        let b = mgr.open_tab_at("https://b.com", false, true, t0);
+        let c = mgr.open_tab_at("https://c.com", false, false, t0);
+
+        // Regular active (b -> idx 1) + regular companion (c -> idx 2), ratio clamped.
+        let session = SavedSession::from_tabs_with_split(
+            mgr.tabs(),
+            Some(b),
+            Some(c),
+            Some(0.95),
+            1000,
+        )
+        .unwrap();
+        assert_eq!(session.tabs.len(), 3);
+        assert_eq!(session.active_index, 1);
+        assert_eq!(session.split_companion_index, Some(2));
+        assert!((session.split_ratio.unwrap() - 0.75).abs() < f64::EPSILON);
+
+        // Ephemeral companion is strictly excluded -> split dropped.
+        let dropped_comp = SavedSession::from_tabs_with_split(
+            mgr.tabs(),
+            Some(a),
+            Some(priv_tab),
+            Some(0.6),
+            1001,
+        )
+        .unwrap();
+        assert_eq!(dropped_comp.active_index, 0);
+        assert_eq!(dropped_comp.split_companion_index, None);
+        assert_eq!(dropped_comp.split_ratio, None);
+
+        // Ephemeral active tab -> active remapped, split dropped.
+        let dropped_active = SavedSession::from_tabs_with_split(
+            mgr.tabs(),
+            Some(priv_tab),
+            Some(b),
+            Some(0.5),
+            1002,
+        )
+        .unwrap();
+        assert_eq!(dropped_active.split_companion_index, None);
+        assert_eq!(dropped_active.split_ratio, None);
+    }
+
+    #[test]
+    fn load_from_handles_legacy_json_and_clamps_split_fields() {
+        let path = unique_temp_path("legacy-and-split");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        // Legacy session.json without split_companion_index / split_ratio loads cleanly.
+        fs::write(
+            &path,
+            r#"{
+                "tabs": [
+                    { "url": "https://one.example", "title": "One", "is_pinned": false, "is_shield_enabled": true },
+                    { "url": "https://two.example", "title": "Two", "is_pinned": false, "is_shield_enabled": true }
+                ],
+                "active_index": 0,
+                "saved_at_epoch_secs": 123
+            }"#,
+        )
+        .unwrap();
+        let legacy = SavedSession::load_from(&path).expect("legacy JSON should load");
+        assert_eq!(legacy.active_index, 0);
+        assert_eq!(legacy.split_companion_index, None);
+        assert_eq!(legacy.split_ratio, None);
+
+        // Out-of-bounds companion index and ratio are clamped cleanly on load.
+        fs::write(
+            &path,
+            r#"{
+                "tabs": [
+                    { "url": "https://one.example", "title": "One", "is_pinned": false, "is_shield_enabled": true },
+                    { "url": "https://two.example", "title": "Two", "is_pinned": false, "is_shield_enabled": true },
+                    { "url": "https://three.example", "title": "Three", "is_pinned": false, "is_shield_enabled": true }
+                ],
+                "active_index": 0,
+                "saved_at_epoch_secs": 456,
+                "split_companion_index": 42,
+                "split_ratio": 0.05
+            }"#,
+        )
+        .unwrap();
+        let clamped = SavedSession::load_from(&path).expect("clamped split JSON should load");
+        assert_eq!(clamped.active_index, 0);
+        assert_eq!(clamped.split_companion_index, Some(2));
+        assert!((clamped.split_ratio.unwrap() - 0.25).abs() < f64::EPSILON);
+
+        // Companion collapsing onto active_index clears split state cleanly.
+        fs::write(
+            &path,
+            r#"{
+                "tabs": [
+                    { "url": "https://one.example", "title": "One", "is_pinned": false, "is_shield_enabled": true }
+                ],
+                "active_index": 0,
+                "saved_at_epoch_secs": 789,
+                "split_companion_index": 0,
+                "split_ratio": 0.5
+            }"#,
+        )
+        .unwrap();
+        let collapsed = SavedSession::load_from(&path).expect("single-tab session should load");
+        assert_eq!(collapsed.split_companion_index, None);
+        assert_eq!(collapsed.split_ratio, None);
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }

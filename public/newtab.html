@@ -38,6 +38,9 @@
     </div>
 
     <div class="masthead__actions">
+      <button type="button" class="masthead__btn micro" id="btn-settings" title="Open Settings Folio (⌘,)">
+        [ SETTINGS ]
+      </button>
       <button type="button" class="masthead__btn micro" id="btn-theme" title="Toggle Parchment / Obsidian Theme (⇧⌘D)">
         [ OBSIDIAN ]
       </button>
@@ -485,7 +488,7 @@
             suspendedCount += 1;
           } else {
             liveCount += 1;
-            if (t.lifecycle === "warm" && !t.is_pinned) {
+            if (t.lifecycle === "warm" && !t.is_pinned && !(t.is_playing_media && !t.is_muted)) {
               suspendableCount += 1;
             }
           }
@@ -583,8 +586,11 @@
           suspendBtn.type = "button";
           suspendBtn.className = "cell-btn micro";
           suspendBtn.textContent = "ZZZ";
-          suspendBtn.title = "Suspend tab";
-          suspendBtn.disabled = isActive || isSuspended;
+          var isAudible = Boolean(tab.is_playing_media && !tab.is_muted);
+          suspendBtn.title = tab.is_pinned
+            ? "Pinned tabs cannot be suspended"
+            : (isAudible ? "Audible tabs are exempt from suspension" : "Suspend tab");
+          suspendBtn.disabled = isActive || isSuspended || Boolean(tab.is_pinned) || isAudible;
           suspendBtn.addEventListener("click", function (ev) {
             ev.stopPropagation();
             postNative({ action: "suspend_tab", id: tab.id });
@@ -874,6 +880,15 @@
           input.focus();
           var end = input.value.length;
           input.setSelectionRange(end, end);
+        });
+      }
+
+      var btnSettings = document.getElementById("btn-settings");
+      if (btnSettings) {
+        btnSettings.addEventListener("click", function () {
+          if (!postNative({ action: "open_settings" })) {
+            window.location.href = "drieice://settings";
+          }
         });
       }
 

@@ -40,6 +40,9 @@
       <button type="button" class="masthead__btn micro" id="btn-newtab">
         [ ← NEW TAB ]
       </button>
+      <button type="button" class="masthead__btn micro" id="btn-settings" title="Open Settings Folio (⌘,)">
+        [ SETTINGS ]
+      </button>
       <button type="button" class="masthead__btn micro" id="btn-refresh">
         [ REFRESH ]
       </button>
@@ -156,8 +159,8 @@
               <th class="micro" style="width:78px;">NO.</th>
               <th class="micro" style="width:112px;">LIFECYCLE</th>
               <th class="micro">TITLE &amp; DESTINATION</th>
-              <th class="micro" style="width:165px;">ATTRIBUTES</th>
-              <th class="micro" style="width:260px;">OPERATIONS</th>
+              <th class="micro" style="width:190px;">ATTRIBUTES</th>
+              <th class="micro" style="width:320px;">OPERATIONS</th>
             </tr>
           </thead>
           <tbody id="sys-tab-tbody">
@@ -262,7 +265,7 @@
       </div>
     </section>
 
-    <!-- [03] COMPLETE KEYBOARD SHORTCUT CONCORDANCE (BALANCED 14 / 14) -->
+    <!-- [03] COMPLETE KEYBOARD SHORTCUT CONCORDANCE (BALANCED 17 / 17) -->
     <section class="dossier-section" aria-label="Keyboard shortcut reference">
       <div class="dossier-section__bar">
         <div style="display:flex; align-items:baseline; gap:12px;">
@@ -273,7 +276,7 @@
       </div>
 
       <div class="concordance-grid">
-        <!-- LEFT COLUMN: 14 ROWS -->
+        <!-- LEFT COLUMN: 17 ROWS -->
         <div class="concordance-col">
           <div class="shortcut-row">
             <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>L</kbd></div>
@@ -353,9 +356,24 @@
             <span>Open Home Folio</span>
             <span class="micro micro-muted">NAVIGATION</span>
           </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>\</kbd></div>
+            <span>Dual-Folio Split View</span>
+            <span class="micro micro-muted">SPLIT VIEW</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌥⌘</span>\</kbd></div>
+            <span>Switch Split Pane</span>
+            <span class="micro micro-muted">SPLIT VIEW</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>M</kbd></div>
+            <span>Mute / Unmute Tab</span>
+            <span class="micro micro-muted">AUDIO</span>
+          </div>
         </div>
 
-        <!-- RIGHT COLUMN: 14 ROWS -->
+        <!-- RIGHT COLUMN: 17 ROWS -->
         <div class="concordance-col">
           <div class="shortcut-row">
             <div class="kbd-group">
@@ -430,6 +448,21 @@
             </div>
             <span>Zoom In / Zoom Out / Reset (100%)</span>
             <span class="micro micro-muted">VIEW</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌥⌘</span>R</kbd></div>
+            <span>Editorial Reader Mode</span>
+            <span class="micro micro-muted">READER</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⇧⌘</span>F</kbd></div>
+            <span>Keyboard Link Hints</span>
+            <span class="micro micro-muted">HINTS</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌘</span>,</kbd></div>
+            <span>Settings Folio</span>
+            <span class="micro micro-muted">SETTINGS</span>
           </div>
           <div class="shortcut-row">
             <div class="kbd-group"><kbd class="kbd-stamp"><span class="kbd-sym">⌥⌘</span>I</kbd></div>
@@ -952,7 +985,7 @@
           tdInfo.appendChild(urlSpan);
           tr.appendChild(tdInfo);
 
-          // Col 4: Isolation / Shield / Pin flags
+          // Col 4: Isolation / Shield / Pin / Media / Reader / Split flags
           var tdFlags = document.createElement("td");
           var flagWrap = document.createElement("div");
           flagWrap.style.display = "flex";
@@ -971,6 +1004,33 @@
             pin.textContent = "PIN";
             flagWrap.appendChild(pin);
           }
+          if (tab.split_pane) {
+            var paneStr = String(tab.split_pane).toLowerCase();
+            if (paneStr === "left" || paneStr === "right") {
+              var sp = document.createElement("span");
+              sp.className = "micro tag-chip tag-chip--cobalt";
+              sp.textContent = paneStr === "left" ? "SPLIT L" : "SPLIT R";
+              flagWrap.appendChild(sp);
+            }
+          }
+          if (tab.is_reader_mode) {
+            var rdr = document.createElement("span");
+            rdr.className = "micro tag-chip tag-chip--cobalt";
+            rdr.textContent = "READER";
+            flagWrap.appendChild(rdr);
+          }
+          if (tab.is_playing_media) {
+            var aud = document.createElement("span");
+            aud.className = "micro tag-chip" + (tab.is_muted ? "" : " tag-chip--cobalt");
+            aud.textContent = "AUDIO";
+            flagWrap.appendChild(aud);
+          }
+          if (tab.is_muted) {
+            var mut = document.createElement("span");
+            mut.className = "micro tag-chip tag-chip--inverted";
+            mut.textContent = "MUTED";
+            flagWrap.appendChild(mut);
+          }
           var sh = document.createElement("span");
           sh.className = "micro tag-chip";
           sh.textContent = tab.is_shield_enabled ? "SHIELD: ON" : "SHIELD: OFF";
@@ -979,7 +1039,7 @@
           tdFlags.appendChild(flagWrap);
           tr.appendChild(tdFlags);
 
-          // Col 5: Operations (FOCUS | PIN/UNPIN | SUSPEND | CLOSE)
+          // Col 5: Operations (FOCUS | PIN/UNPIN | MUTE/UNMUTE | SUSPEND | CLOSE)
           var tdOps = document.createElement("td");
           var ops = document.createElement("div");
           ops.className = "table-actions";
@@ -1001,11 +1061,24 @@
             postNative({ action: "toggle_pin", id: tab.id });
           });
 
+          var muteBtn = document.createElement("button");
+          muteBtn.type = "button";
+          muteBtn.className = "cell-btn micro";
+          muteBtn.textContent = tab.is_muted ? "UNMUTE" : "MUTE";
+          muteBtn.disabled = isSuspended;
+          muteBtn.addEventListener("click", function () {
+            postNative({ action: "toggle_mute", id: tab.id });
+          });
+
           var suspendBtn = document.createElement("button");
           suspendBtn.type = "button";
           suspendBtn.className = "cell-btn micro";
           suspendBtn.textContent = "SUSPEND";
-          suspendBtn.disabled = isActive || isSuspended;
+          var isAudible = Boolean(tab.is_playing_media && !tab.is_muted);
+          suspendBtn.title = tab.is_pinned
+            ? "Pinned tabs cannot be suspended"
+            : (isAudible ? "Audible tabs are exempt from suspension" : "Suspend tab");
+          suspendBtn.disabled = isActive || isSuspended || Boolean(tab.is_pinned) || isAudible;
           suspendBtn.addEventListener("click", function () {
             postNative({ action: "suspend_tab", id: tab.id });
           });
@@ -1020,6 +1093,7 @@
 
           ops.appendChild(focusBtn);
           ops.appendChild(pinBtn);
+          ops.appendChild(muteBtn);
           ops.appendChild(suspendBtn);
           ops.appendChild(closeBtn);
           tdOps.appendChild(ops);
@@ -1148,7 +1222,7 @@
             activeCount += 1;
           } else if (t.lifecycle === "warm") {
             warmCount += 1;
-            if (!t.is_pinned) suspendableCount += 1;
+            if (!t.is_pinned && !(t.is_playing_media && !t.is_muted)) suspendableCount += 1;
           } else {
             suspendedCount += 1;
           }
@@ -1256,6 +1330,12 @@
       document.getElementById("btn-newtab")?.addEventListener("click", function () {
         if (!postNative({ action: "navigate", input: "drieice://newtab" })) {
           window.location.href = "drieice://newtab";
+        }
+      });
+
+      document.getElementById("btn-settings")?.addEventListener("click", function () {
+        if (!postNative({ action: "open_settings" })) {
+          window.location.href = "drieice://settings";
         }
       });
 
