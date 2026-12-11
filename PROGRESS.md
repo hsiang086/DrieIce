@@ -15,7 +15,7 @@
 - `assets/{Info.plist,AppIcon-1024.png,AppIcon.icns}`, `scripts/{build_icon.sh,bundle_macos.sh,release.sh,fetch_art.py}`, `.github/workflows/release.yml`.
 
 ## Active Bugs / Blockers
-None.
+None (fixed `v0.2.0` `SIGABRT` `RefCell` re-entrancy panic on `WebViewEvent::DownloadStarted` / `clear_downloads` by using interior mutability inside `DownloadManager` and removing the outer `RefCell<DownloadManager>` from `SharedServices::downloads`).
 
 ## Next Single Task
-All Phases 1–10 (`v0.2.0`) verified, installed to `/Applications/DrieIce.app`, pushed to `hsiang086/DrieIce`, and published as Release `v0.2.0` (`cargo test` 46/46, `cargo clippy --all-targets -- -D warnings` 0 warnings).
+Rebuilt `target/release/DrieIce.app` with the download crash fix (`cargo test` 46/46, `cargo clippy --all-targets -- -D warnings` 0 warnings, `./scripts/bundle_macos.sh` passed); copy `target/release/DrieIce.app` to `/Applications/DrieIce.app` (and cut a patch release if needed).

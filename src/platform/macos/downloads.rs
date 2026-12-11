@@ -302,7 +302,7 @@ pub struct DownloadManager {
     mtm: MainThreadMarker,
     state: Rc<RefCell<DownloadManagerState>>,
     delegate: Retained<DrieIceDownloadDelegate>,
-    progress_timer: Option<Retained<NSTimer>>,
+    progress_timer: RefCell<Option<Retained<NSTimer>>>,
 }
 
 impl DownloadManager {
@@ -318,18 +318,18 @@ impl DownloadManager {
             mtm,
             state,
             delegate,
-            progress_timer: None,
+            progress_timer: RefCell::new(None),
         }
     }
 
     /// Registers a notification callback invoked whenever a download starts, updates progress,
     /// finishes, fails, or is cleared.
-    pub fn set_on_change(&mut self, on_change: impl Fn() + 'static) {
+    pub fn set_on_change(&self, on_change: impl Fn() + 'static) {
         self.state.borrow_mut().on_change = Some(Rc::new(on_change));
     }
 
     /// Attaches a newly started `WKDownload` to this manager and returns its assigned ID.
-    pub fn attach_download(&mut self, download: Retained<WKDownload>) -> u64 {
+    pub fn attach_download(&self, download: Retained<WKDownload>) -> u64 {
         let key = download_key(&download);
         let initial_url = unsafe { download.originalRequest() }
             .and_then(|req| req.URL())
@@ -388,7 +388,7 @@ impl DownloadManager {
         self.state.borrow().active.len()
     }
 
-    pub fn clear_finished(&mut self) {
+    pub fn clear_finished(&self) {
         let on_change = {
             let mut st = self.state.borrow_mut();
             st.records
@@ -401,8 +401,8 @@ impl DownloadManager {
     }
 
     /// Cancels all in-progress downloads and stops the progress polling timer.
-    pub fn cancel_all(&mut self) {
-        if let Some(timer) = self.progress_timer.take() {
+    pub fn cancel_all(&self) {
+        if let Some(timer) = self.progress_timer.borrow_mut().take() {
             timer.invalidate();
         }
 
@@ -425,13 +425,13 @@ impl DownloadManager {
         }
     }
 
-    fn ensure_progress_timer(&mut self) {
-        if let Some(existing) = self.progress_timer.as_ref() {
+    fn ensure_progress_timer(&self) {
+        if let Some(existing) = self.progress_timer.borrow().as_ref() {
             if existing.isValid() {
                 return;
             }
         }
-        self.progress_timer = None;
+        *self.progress_timer.borrow_mut() = None;
 
         let target = DownloadProgressTarget::new(self.mtm, Rc::clone(&self.state));
         // SAFETY: `target` implements `handleProgressTick:` and runs on `mainRunLoop`.
@@ -447,7 +447,7 @@ impl DownloadManager {
             NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
             timer
         };
-        self.progress_timer = Some(timer);
+        *self.progress_timer.borrow_mut() = Some(timer);
     }
 }
 

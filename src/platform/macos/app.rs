@@ -135,7 +135,7 @@ define_class!(
             let restore_session = config.restore_session;
             let history = HistoryStore::load();
 
-            let mut downloads = DownloadManager::new(mtm);
+            let downloads = DownloadManager::new(mtm);
             let dl_weak = Rc::downgrade(app_state);
             downloads.set_on_change(move || {
                 if let Some(st) = dl_weak.upgrade() {
@@ -157,7 +157,7 @@ define_class!(
             let services = Rc::new(SharedServices {
                 config: RefCell::new(config),
                 history: RefCell::new(history),
-                downloads: RefCell::new(downloads),
+                downloads,
                 rule_list: RefCell::new(None),
                 blocker_rule_count: Cell::new(rule_count),
                 blocker_cache_id: RefCell::new(cache_id),
@@ -250,7 +250,7 @@ define_class!(
 
             if let Some(svc) = app_state.services.borrow().as_ref() {
                 let _ = svc.history.borrow().save();
-                svc.downloads.borrow_mut().cancel_all();
+                svc.downloads.cancel_all();
             }
 
             let windows = std::mem::take(&mut *app_state.windows.borrow_mut());

@@ -14,7 +14,8 @@ use objc2_app_kit::{
     NSControlTextEditingDelegate, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType,
     NSFocusRingType, NSLineBreakMode, NSPasteboard, NSPasteboardTypeString, NSTextAlignment,
     NSTextField, NSTextFieldDelegate, NSTextView, NSTitlePosition, NSTitlebarSeparatorStyle,
-    NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSView, NSWindow, NSWindowButton, NSWindowDelegate, NSWindowStyleMask,
+    NSWindowTitleVisibility,
 };
 use objc2_foundation::{
     NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer,
@@ -43,7 +44,7 @@ use crate::platform::macos::webview::{WebViewEvent, WebViewHost};
 
 const TOP_BAR_HEIGHT: f64 = 40.0;
 const TAB_STRIP_HEIGHT: f64 = 30.0;
-const TRAFFIC_LIGHT_INSET: f64 = 76.0;
+const TRAFFIC_LIGHT_INSET: f64 = 80.0;
 const FULLSCREEN_LEFT_INSET: f64 = 10.0;
 const PROGRESS_BAR_HEIGHT: f64 = 2.0;
 const SWEEP_INTERVAL_SECS: f64 = 15.0;
@@ -90,7 +91,7 @@ const SYSTEM_URL: &str = "drieice://system";
 pub struct SharedServices {
     pub config: RefCell<BrowserConfig>,
     pub history: RefCell<HistoryStore>,
-    pub downloads: RefCell<DownloadManager>,
+    pub downloads: DownloadManager,
     pub rule_list: RefCell<Option<Retained<WKContentRuleList>>>,
     pub blocker_rule_count: Cell<usize>,
     pub blocker_cache_id: RefCell<String>,
@@ -363,6 +364,27 @@ define_class!(
                 if ctrl.state.borrow().switcher_visible {
                     ctrl.rebuild_switcher_rows();
                 }
+            }
+        }
+
+        #[unsafe(method(windowDidEndLiveResize:))]
+        fn window_did_end_live_resize(&self, _notification: &NSNotification) {
+            if let Some(ctrl) = self.ivars().controller.upgrade() {
+                ctrl.layout_traffic_lights();
+            }
+        }
+
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn window_did_become_key(&self, _notification: &NSNotification) {
+            if let Some(ctrl) = self.ivars().controller.upgrade() {
+                ctrl.layout_traffic_lights();
+            }
+        }
+
+        #[unsafe(method(windowDidResignKey:))]
+        fn window_did_resign_key(&self, _notification: &NSNotification) {
+            if let Some(ctrl) = self.ivars().controller.upgrade() {
+                ctrl.layout_traffic_lights();
             }
         }
 
@@ -706,6 +728,7 @@ impl BrowserWindowController {
 
     pub fn show(&self) {
         self.ui.window.makeKeyAndOrderFront(None);
+        self.layout_traffic_lights();
     }
 
     /// Saves all non-ephemeral tabs in this window into `~/.config/drieice/session.json`.
@@ -1290,7 +1313,6 @@ impl BrowserWindowController {
         let downloads: Vec<EditorialDownloadPayload> = self
             .services
             .downloads
-            .borrow()
             .records()
             .into_iter()
             .map(|r| {
@@ -2564,12 +2586,8 @@ impl BrowserWindowController {
                 }
             }
             WebViewEvent::DownloadStarted(download) => {
-                self.services
-                    .downloads
-                    .borrow_mut()
-                    .attach_download(download);
+                self.services.downloads.attach_download(download);
                 self.show_status_toast("DOWNLOADING…".to_string());
-                (self.services.on_broadcast_state)();
             }
         }
     }
@@ -2647,8 +2665,7 @@ impl BrowserWindowController {
                 }
             }
             "clear_downloads" => {
-                self.services.downloads.borrow_mut().clear_finished();
-                (self.services.on_broadcast_state)();
+                self.services.downloads.clear_finished();
             }
             "clear_history" => {
                 self.services.history.borrow_mut().clear();
@@ -3696,7 +3713,7 @@ impl BrowserWindowController {
 
     fn update_status_pill(&self) {
         let theme = self.services.config.borrow().theme;
-        let active_downloads = self.services.downloads.borrow().active_count();
+        let active_downloads = self.services.downloads.active_count();
         let (text, highlight_cobalt) = {
             let st = self.state.borrow();
             if st.omnibar_editing && st.omnibar_engine_badge.is_some() {
@@ -4422,7 +4439,56 @@ impl BrowserWindowController {
         self.update_progress_bar();
     }
 
+    fn layout_traffic_lights(&self) {
+        if self
+            .ui
+            .window
+            .styleMask()
+            .contains(NSWindowStyleMask::FullScreen)
+        {
+            return;
+        }
+
+        let buttons = [
+            self.ui.window.standardWindowButton(NSWindowButton::CloseButton),
+            self.ui
+                .window
+                .standardWindowButton(NSWindowButton::MiniaturizeButton),
+            self.ui.window.standardWindowButton(NSWindowButton::ZoomButton),
+        ];
+
+        let Some(first) = buttons[0].as_ref() else {
+            return;
+        };
+        // SAFETY: Querying a live standard window button's superview on the main thread.
+        let Some(superview) = (unsafe { first.superview() }) else {
+            return;
+        };
+
+        let sv_h = superview.frame().size.height;
+        let is_flipped = superview.isFlipped();
+        // Match the vertical center of the 39pt top-bar cells above the 1px bottom hairline.
+        let target_center_from_top = (TOP_BAR_HEIGHT - 1.0) / 2.0;
+        // Symmetric 14pt left & right margins inside the 80pt gutter (12pt dots, 20pt pitch).
+        let centers_x = [20.0_f64, 40.0_f64, 60.0_f64];
+
+        for (btn_opt, center_x) in buttons.into_iter().zip(centers_x) {
+            if let Some(btn) = btn_opt {
+                let size = btn.frame().size;
+                let origin_x = (center_x - size.width / 2.0).round();
+                let origin_y = if is_flipped {
+                    (target_center_from_top - size.height / 2.0).round()
+                } else {
+                    (sv_h - target_center_from_top - size.height / 2.0).round()
+                };
+                btn.setFrameOrigin(NSPoint::new(origin_x, origin_y));
+            }
+        }
+    }
+
     fn layout_top_bar_contents(&self) {
+        self.layout_traffic_lights();
+
         let w = self.ui.top_bar.bounds().size.width;
         if w <= 10.0 {
             return;
@@ -4430,7 +4496,7 @@ impl BrowserWindowController {
 
         let cell_h = TOP_BAR_HEIGHT - 1.0;
 
-        // Left cells: traffic-light gutter (76px windowed, 10px in native macOS fullscreen) | [←] | [→] | DRIEICE |
+        // Left cells: traffic-light gutter (80px windowed, 10px in native macOS fullscreen) | [←] | [→] | DRIEICE |
         let is_win_fullscreen = self
             .ui
             .window
@@ -4449,9 +4515,9 @@ impl BrowserWindowController {
 
         self.ui.back_btn.setFrame(NSRect::new(
             NSPoint::new(lx, 1.0),
-            NSSize::new(30.0, cell_h),
+            NSSize::new(34.0, cell_h),
         ));
-        lx += 30.0;
+        lx += 34.0;
 
         self.ui.div_left_2.setFrame(NSRect::new(
             NSPoint::new(lx, 1.0),
@@ -4461,9 +4527,9 @@ impl BrowserWindowController {
 
         self.ui.forward_btn.setFrame(NSRect::new(
             NSPoint::new(lx, 1.0),
-            NSSize::new(30.0, cell_h),
+            NSSize::new(34.0, cell_h),
         ));
-        lx += 30.0;
+        lx += 34.0;
 
         self.ui.div_left_3.setFrame(NSRect::new(
             NSPoint::new(lx, 1.0),
