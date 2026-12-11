@@ -198,6 +198,11 @@ define_class!(
             self.dispatch(Command::GoHome);
         }
 
+        #[unsafe(method(cmdCheckForUpdates:))]
+        fn cmd_check_for_updates(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::CheckForUpdates);
+        }
+
         #[unsafe(method(cmdSwitchTab1:))]
         fn cmd_switch_tab_1(&self, _sender: Option<&AnyObject>) {
             self.dispatch(Command::SwitchToTab(0));
@@ -323,6 +328,15 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
         sel!(orderFrontStandardAboutPanel:),
         "",
         NSEventModifierFlags::empty(),
+    );
+    add_action_item(
+        mtm,
+        &app_menu,
+        "Check for Updates…",
+        sel!(cmdCheckForUpdates:),
+        "",
+        NSEventModifierFlags::empty(),
+        target,
     );
     app_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_responder_item(mtm, &app_menu, "Hide DrieIce", sel!(hide:), "h", cmd);

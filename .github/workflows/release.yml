@@ -1,0 +1,74 @@
+name: Release macOS
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            label: aarch64
+          - runner: macos-15-intel
+            label: x86_64
+
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test
+
+      - name: Build release archive and SHA-256 checksum
+        run: ./scripts/release.sh
+
+      - name: Upload per-architecture artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: drieice-${{ matrix.label }}
+          path: dist/DrieIce-*.zip
+
+  publish-release:
+    needs: build-macos
+    runs-on: macos-15
+
+    steps:
+      - name: Download all release archives
+        uses: actions/download-artifact@v4
+        with:
+          path: release-dist
+          merge-multiple: true
+
+      - name: Generate combined SHA256SUMS.txt
+        working-directory: release-dist
+        run: |
+          shasum -a 256 DrieIce-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-dist/DrieIce-*.zip release-dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "${TAG}" release-dist/DrieIce-*.zip release-dist/SHA256SUMS.txt \
+              --title "DrieIce ${TAG}" \
+              --generate-notes
+          fi

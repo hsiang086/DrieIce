@@ -9,12 +9,12 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAppearanceCustomization, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType,
-    NSBox, NSBoxType, NSButton, NSColor, NSControl, NSControlTextEditingDelegate, NSEvent,
-    NSEventMask, NSEventModifierFlags, NSEventType, NSFocusRingType, NSLineBreakMode, NSPasteboard,
-    NSPasteboardTypeString, NSTextAlignment, NSTextField, NSTextFieldDelegate, NSTextView,
-    NSTitlePosition, NSTitlebarSeparatorStyle, NSView, NSWindow, NSWindowDelegate,
-    NSWindowStyleMask, NSWindowTitleVisibility,
+    NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSAppearanceCustomization, NSApplication,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
+    NSControlTextEditingDelegate, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType,
+    NSFocusRingType, NSLineBreakMode, NSPasteboard, NSPasteboardTypeString, NSTextAlignment,
+    NSTextField, NSTextFieldDelegate, NSTextView, NSTitlePosition, NSTitlebarSeparatorStyle,
+    NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{
     NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer,
@@ -27,12 +27,16 @@ use crate::core::config::{blocklist_path, Bookmark, BrowserConfig, SearchEngine,
 use crate::core::keymap::{Command, PALETTE_COMMANDS};
 use crate::core::omnibar::{display_url, match_search_engine, resolve_input_with_engines};
 use crate::core::tabs::{TabId, TabLifecycle, TabManager};
+use crate::core::updater::{ReleaseInfo, UpdateCheckOutcome, APP_VERSION};
 use crate::platform::macos::blocker_bridge::load_or_compile_rules;
 use crate::platform::macos::memory::{current_rss_bytes, MemorySweeper};
 use crate::platform::macos::scheme_handler::DrieIceSchemeHandler;
 use crate::platform::macos::theme::{
     mono_medium, mono_regular, sans_medium, sans_regular, serif_display, serif_italic,
     tracked_label, tracked_label_aligned, window_appearance, EditorialPalette,
+};
+use crate::platform::macos::updater_bridge::{
+    spawn_swap_and_relaunch, UpdaterBridge, UpdaterEvent,
 };
 use crate::platform::macos::webview::{WebViewEvent, WebViewHost};
 
@@ -43,6 +47,7 @@ const FULLSCREEN_LEFT_INSET: f64 = 10.0;
 const PROGRESS_BAR_HEIGHT: f64 = 2.0;
 const SWEEP_INTERVAL_SECS: f64 = 15.0;
 const STATUS_TOAST_SECS: f64 = 2.8;
+const STARTUP_UPDATE_DELAY_SECS: f64 = 3.0;
 
 const DEFAULT_WIN_WIDTH: f64 = 1240.0;
 const DEFAULT_WIN_HEIGHT: f64 = 820.0;
@@ -99,8 +104,38 @@ enum SwitcherItem {
     Action(Command),
 }
 
+#[derive(Clone)]
+enum UpdateUiState {
+    Idle,
+    Checking {
+        manual: bool,
+    },
+    UpToDate {
+        latest: String,
+    },
+    Available(ReleaseInfo),
+    Downloading {
+        release: ReleaseInfo,
+        stage: String,
+    },
+    Error {
+        message: String,
+        release: Option<ReleaseInfo>,
+    },
+}
+
+#[derive(Serialize)]
+struct EditorialUpdatePayload {
+    status: &'static str,
+    latest_version: Option<String>,
+    release_url: Option<String>,
+    notes: Option<String>,
+    message: Option<String>,
+}
+
 #[derive(Serialize)]
 struct EditorialStatePayload {
+    version: &'static str,
     theme: &'static str,
     rss_mb: Option<f64>,
     blocker_rule_count: usize,
@@ -110,6 +145,7 @@ struct EditorialStatePayload {
     bookmarks: Vec<Bookmark>,
     search_engines: Vec<SearchEngine>,
     tabs: Vec<EditorialTabPayload>,
+    update: EditorialUpdatePayload,
 }
 
 #[derive(Serialize)]
@@ -140,6 +176,8 @@ struct UiHandles {
     omnibar: Retained<NSTextField>,
     status_pill: Retained<NSBox>,
     status_label: Retained<NSTextField>,
+    div_right_update: Retained<NSBox>,
+    update_btn: Retained<NSButton>,
     div_right_1: Retained<NSBox>,
     shield_btn: Retained<NSButton>,
     div_right_2: Retained<NSBox>,
@@ -186,6 +224,9 @@ struct BrowserState {
     blocker_rule_count: usize,
     blocker_cache_id: String,
     sweeper: Option<MemorySweeper>,
+    updater: Option<UpdaterBridge>,
+    update_state: UpdateUiState,
+    startup_update_timer: Option<Retained<NSTimer>>,
     key_monitor: Option<Retained<AnyObject>>,
     status_timer: Option<Retained<NSTimer>>,
     status_toast: Option<String>,
@@ -369,6 +410,13 @@ define_class!(
             }
         }
 
+        #[unsafe(method(onInstallUpdate:))]
+        fn on_install_update(&self, _sender: Option<&AnyObject>) {
+            if let Some(ctrl) = self.ivars().controller.upgrade() {
+                ctrl.handle_command(Command::InstallUpdate);
+            }
+        }
+
         #[unsafe(method(onNewTab:))]
         fn on_new_tab(&self, _sender: Option<&AnyObject>) {
             if let Some(ctrl) = self.ivars().controller.upgrade() {
@@ -495,6 +543,9 @@ impl BrowserWindowController {
                 blocker_rule_count: 0,
                 blocker_cache_id: String::new(),
                 sweeper: None,
+                updater: None,
+                update_state: UpdateUiState::Idle,
+                startup_update_timer: None,
                 key_monitor: None,
                 status_timer: None,
                 status_toast: None,
@@ -527,16 +578,24 @@ impl BrowserWindowController {
         controller.install_key_monitor();
         controller.start_memory_sweeper();
         controller.start_content_blocker();
+        controller.init_updater();
         controller.apply_theme();
 
         // Open initial tab with configured homepage (default: drieice://newtab).
-        let (homepage, ephemeral) = {
+        let (homepage, ephemeral, auto_check) = {
             let st = controller.state.borrow();
-            (st.config.homepage.clone(), st.config.ephemeral_by_default)
+            (
+                st.config.homepage.clone(),
+                st.config.ephemeral_by_default,
+                st.config.auto_check_updates,
+            )
         };
         controller.open_tab(&homepage, ephemeral, true);
         controller.layout_views();
         controller.sync_chrome_for_active_tab();
+        if auto_check {
+            controller.schedule_startup_update_check();
+        }
 
         controller
     }
@@ -547,13 +606,15 @@ impl BrowserWindowController {
 
     /// Tears down timers, event monitors, delegates, and all live `WebViewHost` instances cleanly.
     pub fn teardown(&self) {
-        let (sweeper, key_monitor, status_timer, live_hosts) = {
+        let (sweeper, updater, startup_timer, key_monitor, status_timer, live_hosts) = {
             let mut st = self.state.borrow_mut();
             if st.is_torn_down {
                 return;
             }
             st.is_torn_down = true;
             let sweeper = st.sweeper.take();
+            let updater = st.updater.take();
+            let startup_timer = st.startup_update_timer.take();
             let key_monitor = st.key_monitor.take();
             let status_timer = st.status_timer.take();
             let mut live_hosts = Vec::new();
@@ -565,11 +626,24 @@ impl BrowserWindowController {
             st.rule_list = None;
             st.tab_strip_subviews.clear();
             st.switcher_row_subviews.clear();
-            (sweeper, key_monitor, status_timer, live_hosts)
+            (
+                sweeper,
+                updater,
+                startup_timer,
+                key_monitor,
+                status_timer,
+                live_hosts,
+            )
         };
 
         if let Some(mut s) = sweeper {
             s.stop();
+        }
+        if let Some(mut u) = updater {
+            u.stop();
+        }
+        if let Some(timer) = startup_timer {
+            timer.invalidate();
         }
         if let Some(timer) = status_timer {
             timer.invalidate();
@@ -921,6 +995,12 @@ impl BrowserWindowController {
                     ctrl.navigate_active_tab(NEWTAB_URL);
                 });
             }
+            Command::CheckForUpdates => {
+                self.start_update_check(true);
+            }
+            Command::InstallUpdate => {
+                self.prompt_and_install_update();
+            }
             Command::Escape => {
                 self.handle_escape();
             }
@@ -952,7 +1032,53 @@ impl BrowserWindowController {
             })
             .collect();
 
+        let update = match &st.update_state {
+            UpdateUiState::Idle => EditorialUpdatePayload {
+                status: "idle",
+                latest_version: None,
+                release_url: None,
+                notes: None,
+                message: None,
+            },
+            UpdateUiState::Checking { .. } => EditorialUpdatePayload {
+                status: "checking",
+                latest_version: None,
+                release_url: None,
+                notes: None,
+                message: Some("Checking GitHub releases…".to_string()),
+            },
+            UpdateUiState::UpToDate { latest } => EditorialUpdatePayload {
+                status: "up_to_date",
+                latest_version: Some(latest.clone()),
+                release_url: None,
+                notes: None,
+                message: Some(format!("Up to date (v{APP_VERSION})")),
+            },
+            UpdateUiState::Available(info) => EditorialUpdatePayload {
+                status: "available",
+                latest_version: Some(info.version.clone()),
+                release_url: Some(info.html_url.clone()),
+                notes: Some(info.notes.clone()),
+                message: Some(format!("New release available: v{}", info.version)),
+            },
+            UpdateUiState::Downloading { release, stage } => EditorialUpdatePayload {
+                status: "downloading",
+                latest_version: Some(release.version.clone()),
+                release_url: Some(release.html_url.clone()),
+                notes: Some(release.notes.clone()),
+                message: Some(stage.clone()),
+            },
+            UpdateUiState::Error { message, release } => EditorialUpdatePayload {
+                status: "error",
+                latest_version: release.as_ref().map(|r| r.version.clone()),
+                release_url: release.as_ref().map(|r| r.html_url.clone()),
+                notes: release.as_ref().map(|r| r.notes.clone()),
+                message: Some(message.clone()),
+            },
+        };
+
         let payload = EditorialStatePayload {
+            version: APP_VERSION,
             theme: st.config.theme.as_str(),
             rss_mb,
             blocker_rule_count: st.blocker_rule_count,
@@ -962,8 +1088,279 @@ impl BrowserWindowController {
             bookmarks: st.config.bookmarks.clone(),
             search_engines: st.config.search_engines.clone(),
             tabs,
+            update,
         };
         serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    fn init_updater(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let bridge = UpdaterBridge::new(self.mtm, move |event| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.handle_updater_event(event);
+            }
+        });
+        self.state.borrow_mut().updater = Some(bridge);
+    }
+
+    fn schedule_startup_update_check(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let block = RcBlock::new(move |_timer: NonNull<NSTimer>| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.state.borrow_mut().startup_update_timer = None;
+                if !ctrl.state.borrow().is_torn_down {
+                    ctrl.start_update_check(false);
+                }
+            }
+        });
+        let timer = unsafe {
+            NSTimer::scheduledTimerWithTimeInterval_repeats_block(
+                STARTUP_UPDATE_DELAY_SECS,
+                false,
+                &block,
+            )
+        };
+        self.state.borrow_mut().startup_update_timer = Some(timer);
+    }
+
+    fn start_update_check(self: &Rc<Self>, manual: bool) {
+        let start_result = {
+            let mut st = self.state.borrow_mut();
+            if st.is_torn_down {
+                return;
+            }
+            if matches!(st.update_state, UpdateUiState::Downloading { .. }) {
+                return;
+            }
+            let repo = st.config.update_repo.clone();
+            let res = st
+                .updater
+                .as_mut()
+                .ok_or_else(|| "Updater not initialized".to_string())
+                .and_then(|u| u.check_for_updates(repo));
+            if res.is_ok() {
+                st.update_state = UpdateUiState::Checking { manual };
+            }
+            res
+        };
+
+        match start_result {
+            Ok(()) => {
+                if manual {
+                    self.show_status_toast("CHECKING UPDATES…".to_string());
+                }
+                self.notify_internal_pages_state_changed();
+            }
+            Err(err) => {
+                if manual {
+                    self.show_status_toast(err.to_uppercase());
+                }
+            }
+        }
+    }
+
+    fn handle_updater_event(self: &Rc<Self>, event: UpdaterEvent) {
+        if self.state.borrow().is_torn_down {
+            return;
+        }
+
+        match event {
+            UpdaterEvent::CheckFinished(result) => {
+                let was_manual = matches!(
+                    self.state.borrow().update_state,
+                    UpdateUiState::Checking { manual: true }
+                );
+                match result {
+                    Ok(UpdateCheckOutcome::UpToDate { latest, .. }) => {
+                        self.state.borrow_mut().update_state = UpdateUiState::UpToDate { latest };
+                        self.update_top_bar_update_cell();
+                        self.notify_internal_pages_state_changed();
+                        if was_manual {
+                            self.show_status_toast(format!("UP TO DATE (v{APP_VERSION})"));
+                        }
+                    }
+                    Ok(UpdateCheckOutcome::Available(info)) => {
+                        self.state.borrow_mut().update_state = UpdateUiState::Available(info);
+                        self.update_top_bar_update_cell();
+                        self.notify_internal_pages_state_changed();
+                        if was_manual {
+                            self.prompt_and_install_update();
+                        }
+                    }
+                    Err(err) => {
+                        self.state.borrow_mut().update_state = UpdateUiState::Error {
+                            message: err,
+                            release: None,
+                        };
+                        self.update_top_bar_update_cell();
+                        self.notify_internal_pages_state_changed();
+                        if was_manual {
+                            self.show_status_toast("UPDATE CHECK FAILED".to_string());
+                        }
+                    }
+                }
+            }
+            UpdaterEvent::DownloadProgress(stage) => {
+                {
+                    let mut st = self.state.borrow_mut();
+                    if let UpdateUiState::Downloading { stage: ref mut s, .. } = st.update_state {
+                        *s = stage.clone();
+                    }
+                }
+                self.show_status_toast(stage);
+                self.notify_internal_pages_state_changed();
+            }
+            UpdaterEvent::ReadyToRelaunch(result) => match result {
+                Ok(staged_app) => match spawn_swap_and_relaunch(&staged_app) {
+                    Ok(_) => {
+                        let app = NSApplication::sharedApplication(self.mtm);
+                        app.terminate(None);
+                    }
+                    Err(err) => {
+                        {
+                            let mut st = self.state.borrow_mut();
+                            let release = match &st.update_state {
+                                UpdateUiState::Downloading { release, .. } => Some(release.clone()),
+                                _ => None,
+                            };
+                            st.update_state = UpdateUiState::Error {
+                                message: err,
+                                release,
+                            };
+                        }
+                        self.update_top_bar_update_cell();
+                        self.notify_internal_pages_state_changed();
+                        self.show_status_toast("UPGRADE FAILED".to_string());
+                    }
+                },
+                Err(err) => {
+                    {
+                        let mut st = self.state.borrow_mut();
+                        let release = match &st.update_state {
+                            UpdateUiState::Downloading { release, .. } => Some(release.clone()),
+                            _ => None,
+                        };
+                        st.update_state = UpdateUiState::Error {
+                            message: err,
+                            release,
+                        };
+                    }
+                    self.update_top_bar_update_cell();
+                    self.notify_internal_pages_state_changed();
+                    self.show_status_toast("UPDATE FAILED".to_string());
+                }
+            },
+        }
+    }
+
+    fn prompt_and_install_update(self: &Rc<Self>) {
+        let maybe_release = {
+            let st = self.state.borrow();
+            match &st.update_state {
+                UpdateUiState::Available(info) => Some(info.clone()),
+                UpdateUiState::Error {
+                    release: Some(info),
+                    ..
+                } => Some(info.clone()),
+                UpdateUiState::Downloading { .. } => return,
+                _ => None,
+            }
+        };
+
+        let Some(release) = maybe_release else {
+            self.start_update_check(true);
+            return;
+        };
+
+        let alert = NSAlert::new(self.mtm);
+        alert.setAlertStyle(NSAlertStyle::Informational);
+        alert.setMessageText(&NSString::from_str("DrieIce Update Available"));
+
+        let trimmed_notes = trim_release_notes(&release.notes, 480);
+        let body = if trimmed_notes.is_empty() {
+            format!(
+                "DrieIce v{APP_VERSION} → v{}\n\nReady to download, verify SHA-256, and relaunch.",
+                release.version
+            )
+        } else {
+            format!(
+                "DrieIce v{APP_VERSION} → v{}\n\n{trimmed_notes}",
+                release.version
+            )
+        };
+        alert.setInformativeText(&NSString::from_str(&body));
+        alert.addButtonWithTitle(&NSString::from_str("Upgrade & Relaunch"));
+        alert.addButtonWithTitle(&NSString::from_str("Later"));
+
+        let response = alert.runModal();
+        if response != NSAlertFirstButtonReturn {
+            return;
+        }
+
+        let start_res = {
+            let mut st = self.state.borrow_mut();
+            let res = st
+                .updater
+                .as_mut()
+                .ok_or_else(|| "Updater not initialized".to_string())
+                .and_then(|u| u.download_and_stage_update(release.clone()));
+            if res.is_ok() {
+                st.update_state = UpdateUiState::Downloading {
+                    stage: format!("DOWNLOADING v{}…", release.version),
+                    release: release.clone(),
+                };
+            }
+            res
+        };
+
+        match start_res {
+            Ok(()) => {
+                self.update_top_bar_update_cell();
+                self.show_status_toast(format!("DOWNLOADING v{}…", release.version));
+                self.notify_internal_pages_state_changed();
+            }
+            Err(err) => {
+                self.state.borrow_mut().update_state = UpdateUiState::Error {
+                    message: err.clone(),
+                    release: Some(release),
+                };
+                self.update_top_bar_update_cell();
+                self.show_status_toast("UPDATE FAILED".to_string());
+                self.notify_internal_pages_state_changed();
+            }
+        }
+    }
+
+    fn update_top_bar_update_cell(&self) {
+        let (theme, label_opt) = {
+            let st = self.state.borrow();
+            let label = match &st.update_state {
+                UpdateUiState::Available(info) => Some(format!("[UPDATE v{}]", info.version)),
+                _ => None,
+            };
+            (st.config.theme, label)
+        };
+
+        let p = EditorialPalette::for_theme(theme);
+        match label_opt {
+            Some(label) => {
+                self.ui.update_btn.setAttributedTitle(&tracked_label_aligned(
+                    &label,
+                    &mono_medium(10.5),
+                    &p.accent_cobalt,
+                    0.8,
+                    NSTextAlignment::Center,
+                    NSLineBreakMode::ByClipping,
+                ));
+                self.ui.update_btn.setHidden(false);
+                self.ui.div_right_update.setHidden(false);
+            }
+            None => {
+                self.ui.update_btn.setHidden(true);
+                self.ui.div_right_update.setHidden(true);
+            }
+        }
+        self.layout_top_bar_contents();
     }
 
     fn push_theme_to_internal_pages(&self, theme: ThemePreference) {
@@ -1034,6 +1431,7 @@ impl BrowserWindowController {
             &self.ui.div_left_2,
             &self.ui.div_left_3,
             &self.ui.div_left_4,
+            &self.ui.div_right_update,
             &self.ui.div_right_1,
             &self.ui.div_right_2,
         ] {
@@ -1205,6 +1603,7 @@ impl BrowserWindowController {
 
         self.rebuild_tab_strip();
         self.rebuild_switcher_rows();
+        self.update_top_bar_update_cell();
         self.update_status_pill();
     }
 
@@ -1891,6 +2290,8 @@ impl BrowserWindowController {
             "toggle_zen" => self.handle_command(Command::ToggleChrome),
             "new_private_tab" => self.handle_command(Command::NewPrivateTab),
             "open_system" => self.handle_command(Command::OpenSystemLedger),
+            "check_updates" => self.handle_command(Command::CheckForUpdates),
+            "install_update" => self.handle_command(Command::InstallUpdate),
             _ => {}
         }
     }
@@ -2237,6 +2638,14 @@ impl BrowserWindowController {
                     query: matched.query.trim().to_string(),
                     raw_input: raw_query.to_string(),
                 });
+            }
+            if let UpdateUiState::Available(ref info) = st.update_state {
+                let matches_update = q.is_empty()
+                    || "upgrade drieice update relaunch".contains(&q)
+                    || info.version.to_lowercase().contains(&q);
+                if matches_update {
+                    items.push(SwitcherItem::Action(Command::InstallUpdate));
+                }
             }
             for (idx, tab) in st.tab_manager.tabs().iter().enumerate() {
                 let subtitle = display_url(&tab.url);
@@ -3351,7 +3760,22 @@ impl BrowserWindowController {
             NSSize::new(1.0, cell_h),
         ));
 
-        // Optional status / suspended-count cell just left of Shield divider
+        // Optional clickable [UPDATE vX.Y.Z] cell just left of Shield divider
+        if !self.ui.update_btn.isHidden() {
+            let upd_w = 114.0;
+            rx -= upd_w;
+            self.ui.update_btn.setFrame(NSRect::new(
+                NSPoint::new(rx, 1.0),
+                NSSize::new(upd_w, cell_h),
+            ));
+            rx -= 1.0;
+            self.ui.div_right_update.setFrame(NSRect::new(
+                NSPoint::new(rx, 1.0),
+                NSSize::new(1.0, cell_h),
+            ));
+        }
+
+        // Optional status / suspended-count cell just left of Shield/Update divider
         if !self.ui.status_pill.isHidden() {
             let text_len = self.ui.status_label.stringValue().to_string().len();
             let pill_w = ((text_len as f64) * 7.2 + 16.0).clamp(64.0, 168.0);
@@ -3507,6 +3931,8 @@ fn build_ui(
     let div_left_2 = make_hairline(mtm, &p.rule_hairline);
     let div_left_3 = make_hairline(mtm, &p.rule_hairline);
     let div_left_4 = make_hairline(mtm, &p.rule_hairline);
+    let div_right_update = make_hairline(mtm, &p.rule_hairline);
+    div_right_update.setHidden(true);
     let div_right_1 = make_hairline(mtm, &p.rule_hairline);
     let div_right_2 = make_hairline(mtm, &p.rule_hairline);
 
@@ -3561,6 +3987,14 @@ fn build_ui(
     status_label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     status_pill.addSubview(&status_label);
 
+    let update_btn = make_flat_button(
+        mtm,
+        "Upgrade DrieIce & Relaunch",
+        delegate,
+        sel!(onInstallUpdate:),
+    );
+    update_btn.setHidden(true);
+
     let shield_btn = make_flat_button(
         mtm,
         "Toggle Content Blocker Shield (⇧⌘S)",
@@ -3593,6 +4027,8 @@ fn build_ui(
     top_bar.addSubview(&div_left_4);
     top_bar.addSubview(&omnibar_box);
     top_bar.addSubview(&status_pill);
+    top_bar.addSubview(&div_right_update);
+    top_bar.addSubview(&update_btn);
     top_bar.addSubview(&div_right_1);
     top_bar.addSubview(&shield_btn);
     top_bar.addSubview(&div_right_2);
@@ -3817,6 +4253,8 @@ fn build_ui(
         omnibar,
         status_pill,
         status_label,
+        div_right_update,
+        update_btn,
         div_right_1,
         shield_btn,
         div_right_2,
@@ -3881,6 +4319,18 @@ fn make_flat_button(
     btn.setBordered(false);
     btn.setToolTip(Some(&NSString::from_str(tooltip)));
     btn
+}
+
+fn trim_release_notes(notes: &str, max_chars: usize) -> String {
+    let trimmed = notes.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let mut out: String = trimmed.chars().take(max_chars).collect();
+    if trimmed.chars().count() > max_chars {
+        out.push('…');
+    }
+    out
 }
 
 fn make_attributed_label(

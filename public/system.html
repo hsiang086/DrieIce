@@ -22,6 +22,9 @@
         <span>WEBKIT</span>
       </div>
       <div class="telemetry-cell micro">
+        <span id="sys-telemetry-version">V0.1.0</span>
+      </div>
+      <div class="telemetry-cell micro">
         <span class="telemetry-dot" id="sys-shield-dot" aria-hidden="true"></span>
         <span id="sys-telemetry-shield">SHIELD: ON</span>
       </div>
@@ -50,7 +53,7 @@
     <!-- DOSSIER HERO & LIVE RSS MEMORY GAUGE -->
     <section class="dossier-hero" aria-label="Runtime overview and memory gauge">
       <div class="dossier-hero__left">
-        <span class="micro micro-muted">ARCHITECTURE // RUST + OBJC2 APPKIT + WKWEBVIEW</span>
+        <span class="micro micro-muted" id="sys-hero-kicker">ARCHITECTURE // RUST + OBJC2 APPKIT + WKWEBVIEW</span>
         <h1 class="display-title display-title--compact">
           System &amp; Runtime <em>Dossier.</em>
         </h1>
@@ -61,6 +64,12 @@
         </p>
 
         <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">
+          <button type="button" class="editorial-btn editorial-btn--cobalt micro" id="sys-install-update" hidden>
+            [ UPGRADE ↗ ]
+          </button>
+          <button type="button" class="editorial-btn micro" id="sys-check-updates">
+            [ CHECK UPDATES ]
+          </button>
           <button type="button" class="editorial-btn editorial-btn--cobalt micro" id="sys-suspend-inactive">
             [ SUSPEND INACTIVE ]
           </button>
@@ -72,6 +81,16 @@
           </button>
           <button type="button" class="editorial-btn micro" id="sys-toggle-zen">
             [ ZEN CHROME ]
+          </button>
+        </div>
+
+        <div class="update-status-bar" id="sys-update-status-bar" role="status" aria-live="polite">
+          <div class="update-status-bar__left micro">
+            <span class="telemetry-dot telemetry-dot--muted" id="sys-update-dot" aria-hidden="true"></span>
+            <span id="sys-update-status-text">RELEASE CHANNEL // GITHUB RELEASES</span>
+          </div>
+          <button type="button" class="cell-btn micro" id="sys-release-notes-btn" hidden>
+            [ RELEASE NOTES ↗ ]
           </button>
         </div>
       </div>
@@ -439,7 +458,7 @@
   </main>
 
   <footer class="colophon-footer micro">
-    <span>DRIEICE // SYSTEM DOSSIER (DRIEICE://SYSTEM)</span>
+    <span id="sys-footer-version">DRIEICE // SYSTEM DOSSIER (DRIEICE://SYSTEM)</span>
     <span>ZERO EXTERNAL NETWORK REQUESTS · FULL LOCAL OFL TYPOGRAPHY</span>
     <span>PLATES: THE METROPOLITAN MUSEUM OF ART (CC0 1.0)</span>
   </footer>
@@ -698,9 +717,90 @@
         });
       }
 
+      var latestReleaseUrl = null;
+
+      function formatVersionTag(raw) {
+        if (!raw || typeof raw !== "string") return "";
+        var trimmed = raw.trim();
+        if (!trimmed) return "";
+        return trimmed.charAt(0).toLowerCase() === "v" ? trimmed : "v" + trimmed;
+      }
+
+      function renderUpdateStatus(update, versionTag) {
+        var bar = document.getElementById("sys-update-status-bar");
+        var dot = document.getElementById("sys-update-dot");
+        var textEl = document.getElementById("sys-update-status-text");
+        var checkBtn = document.getElementById("sys-check-updates");
+        var installBtn = document.getElementById("sys-install-update");
+        var notesBtn = document.getElementById("sys-release-notes-btn");
+
+        var verUpper = (versionTag || "v0.1.0").toUpperCase();
+        var status = update && typeof update.status === "string" ? update.status : "idle";
+        var latestTag = formatVersionTag(update && update.latest_version);
+        var msg = update && typeof update.message === "string" ? update.message.trim() : "";
+        latestReleaseUrl = update && typeof update.release_url === "string" && update.release_url.trim()
+          ? update.release_url.trim()
+          : null;
+
+        if (bar) {
+          bar.classList.toggle("update-status-bar--active", status === "available" || status === "downloading");
+        }
+        if (dot) {
+          dot.classList.toggle(
+            "telemetry-dot--muted",
+            status !== "available" && status !== "downloading" && status !== "checking"
+          );
+        }
+        if (checkBtn) {
+          checkBtn.disabled = status === "checking" || status === "downloading";
+          checkBtn.textContent = status === "checking" ? "[ CHECKING… ]" : "[ CHECK UPDATES ]";
+        }
+        if (installBtn) {
+          if (status === "available") {
+            installBtn.hidden = false;
+            installBtn.disabled = false;
+            installBtn.textContent = "[ UPGRADE TO " + (latestTag ? latestTag.toUpperCase() : "LATEST") + " ↗ ]";
+          } else {
+            installBtn.hidden = true;
+          }
+        }
+        if (notesBtn) {
+          notesBtn.hidden = !latestReleaseUrl;
+        }
+
+        if (textEl) {
+          if (status === "checking") {
+            textEl.textContent = "CHECKING GITHUB RELEASES…";
+          } else if (status === "up_to_date") {
+            textEl.textContent = "UP TO DATE · " + verUpper;
+          } else if (status === "available") {
+            textEl.textContent = "UPDATE READY: " + (latestTag ? latestTag.toUpperCase() : "NEW RELEASE") +
+              " (CURRENT " + verUpper + ")";
+          } else if (status === "downloading") {
+            textEl.textContent = (msg || "DOWNLOADING & VERIFYING UPDATE…").toUpperCase();
+          } else if (status === "error") {
+            textEl.textContent = "UPDATE CHECK FAILED" + (msg ? " // " + msg.toUpperCase() : "");
+          } else {
+            textEl.textContent = "CURRENT BUILD · " + verUpper + " // GITHUB RELEASES";
+          }
+        }
+      }
+
       function renderState(state) {
         if (!state || typeof state !== "object") return;
         if (state.theme) applyTheme(state.theme);
+
+        var versionTag = formatVersionTag(state.version);
+        if (versionTag) {
+          var upperVer = versionTag.toUpperCase();
+          var telVer = document.getElementById("sys-telemetry-version");
+          if (telVer) telVer.textContent = upperVer;
+          var kicker = document.getElementById("sys-hero-kicker");
+          if (kicker) kicker.textContent = "ARCHITECTURE // RUST + OBJC2 APPKIT + WKWEBVIEW · " + upperVer;
+          var footerVer = document.getElementById("sys-footer-version");
+          if (footerVer) footerVer.textContent = "DRIEICE " + upperVer + " // SYSTEM DOSSIER (DRIEICE://SYSTEM)";
+        }
+        renderUpdateStatus(state.update, versionTag);
 
         var rssVal = typeof state.rss_mb === "number" && isFinite(state.rss_mb) ? state.rss_mb : null;
         var rssText = rssVal !== null ? rssVal.toFixed(1) + " MB" : "— MB";
@@ -853,6 +953,20 @@
         if (!postNative({ action: "toggle_theme" })) {
           var next = document.documentElement.dataset.theme === "obsidian" ? "parchment" : "obsidian";
           applyTheme(next);
+        }
+      });
+
+      document.getElementById("sys-check-updates")?.addEventListener("click", function () {
+        postNative({ action: "check_updates" });
+      });
+
+      document.getElementById("sys-install-update")?.addEventListener("click", function () {
+        postNative({ action: "install_update" });
+      });
+
+      document.getElementById("sys-release-notes-btn")?.addEventListener("click", function () {
+        if (latestReleaseUrl) {
+          postNative({ action: "navigate", input: latestReleaseUrl });
         }
       });
 

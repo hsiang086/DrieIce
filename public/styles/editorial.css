@@ -126,6 +126,10 @@ html[data-theme="obsidian"] .tag-chip:not(.tag-chip--inverted):not(.tag-chip--co
   box-shadow: none !important;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html {
   margin: 0;
   padding: 0;
@@ -357,6 +361,70 @@ code {
 .masthead__btn--accent:focus-visible {
   background-color: var(--inv-bg);
   color: var(--inv-fg);
+}
+
+/* --------------------------------------------------------------------------
+   SELF-UPDATER EDITORIAL BANNER & STATUS STRIP
+   -------------------------------------------------------------------------- */
+
+.update-banner {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--rule-strong);
+  border-left: 4px solid var(--accent-cobalt);
+  background-color: var(--bg-paper);
+}
+
+.update-banner__info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 20px;
+  min-width: 0;
+}
+
+.update-banner__cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 20px;
+  border-left: 1px solid var(--rule-strong);
+  background-color: var(--accent-cobalt);
+  color: var(--accent-fg);
+  white-space: nowrap;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.update-banner__cta:hover,
+.update-banner__cta:focus-visible {
+  background-color: var(--inv-bg);
+  color: var(--inv-fg);
+}
+
+.update-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--rule-hairline);
+  background-color: var(--bg-recessed);
+}
+
+.update-status-bar--active {
+  border-color: var(--accent-cobalt);
+  background-color: var(--bg-paper);
+}
+
+.update-status-bar__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 /* --------------------------------------------------------------------------
@@ -1429,6 +1497,21 @@ code {
   .masthead__btn {
     padding: 0 10px;
     font-size: 10px;
+  }
+
+  .update-banner {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .update-banner__info {
+    padding: 9px 14px;
+  }
+
+  .update-banner__cta {
+    border-left: none;
+    border-top: 1px solid var(--rule-strong);
+    padding: 10px 14px;
   }
 
   .hero-left {

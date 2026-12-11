@@ -8,6 +8,14 @@ pub const DEFAULT_HOMEPAGE: &str = "drieice://newtab";
 pub const DEFAULT_MAX_WARM_TABS: usize = 3;
 pub const DEFAULT_IDLE_SUSPEND_SECS: u64 = 120;
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_update_repo() -> String {
+    crate::core::updater::DEFAULT_UPDATE_REPO.to_string()
+}
+
 /// Editorial color theme preference for native AppKit chrome and `drieice://` folios.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -244,6 +252,12 @@ pub struct BrowserConfig {
     /// `@engine` search bang definitions (overrideable in `config.json`).
     #[serde(default = "default_search_engines")]
     pub search_engines: Vec<SearchEngine>,
+    /// Whether to silently check GitHub Releases for updates shortly after launch.
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    /// GitHub `owner/repo` slug queried by the built-in self-updater.
+    #[serde(default = "default_update_repo")]
+    pub update_repo: String,
 }
 
 impl Default for BrowserConfig {
@@ -259,6 +273,8 @@ impl Default for BrowserConfig {
             theme: ThemePreference::Parchment,
             bookmarks: default_bookmarks(),
             search_engines: default_search_engines(),
+            auto_check_updates: true,
+            update_repo: default_update_repo(),
         }
     }
 }
@@ -326,6 +342,10 @@ impl BrowserConfig {
         }
         if self.idle_suspend_secs == 0 {
             self.idle_suspend_secs = DEFAULT_IDLE_SUSPEND_SECS;
+        }
+        self.update_repo = self.update_repo.trim().to_string();
+        if !crate::core::updater::is_valid_update_repo(&self.update_repo) {
+            self.update_repo = default_update_repo();
         }
 
         let mut seen_triggers = std::collections::HashSet::new();
@@ -466,6 +486,8 @@ mod tests {
         assert_eq!(cfg.search_engines.len(), 16);
         assert_eq!(cfg.search_engines[0].trigger, "google");
         assert_eq!(cfg.search_engines[15].trigger, "x");
+        assert!(cfg.auto_check_updates);
+        assert_eq!(cfg.update_repo, "hsiang086/DrieIce");
     }
 
     #[test]
@@ -584,6 +606,8 @@ mod tests {
                 url_template: "https://custom.example/?q={query}".to_string(),
                 home_url: "https://custom.example/".to_string(),
             }],
+            auto_check_updates: false,
+            update_repo: "custom-org/custom-repo".to_string(),
         };
 
         original.save_to(&path).expect("save should succeed");
@@ -628,6 +652,8 @@ mod tests {
         assert_eq!(loaded.theme, ThemePreference::Parchment);
         assert_eq!(loaded.bookmarks, default_bookmarks());
         assert_eq!(loaded.search_engines, default_search_engines());
+        assert!(loaded.auto_check_updates);
+        assert_eq!(loaded.update_repo, "hsiang086/DrieIce");
 
         let _ = fs::remove_dir_all(&dir);
     }

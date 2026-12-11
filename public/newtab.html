@@ -43,13 +43,24 @@
     </div>
   </header>
 
+  <!-- SELF-UPDATER STRIP (HIDDEN UNLESS UPDATE AVAILABLE OR DOWNLOADING) -->
+  <div class="update-banner" id="update-banner" role="status" aria-live="polite" hidden>
+    <div class="update-banner__info">
+      <span class="micro tag-chip tag-chip--cobalt" id="update-banner-tag">NEW RELEASE</span>
+      <span class="micro" id="update-banner-text">NEW RELEASE AVAILABLE</span>
+    </div>
+    <button type="button" class="update-banner__cta micro" id="btn-install-update">
+      [ UPGRADE &amp; RELAUNCH ↗ ]
+    </button>
+  </div>
+
   <!-- ASYMMETRIC 58% / 42% SPLIT-PANE HERO -->
   <main>
     <section class="hero-split" aria-label="Command and edition hero">
       <div class="hero-left">
         <div>
           <div class="hero-kicker micro">
-            <span>ISSUE NO. 01 · NATIVE MACOS WEBKIT RUNTIME</span>
+            <span id="hero-edition">ISSUE NO. 01 · NATIVE MACOS WEBKIT RUNTIME</span>
             <span class="micro-muted" id="hero-tab-count">0 TABS IN FOLIO</span>
           </div>
 
@@ -284,7 +295,7 @@
   </main>
 
   <footer class="colophon-footer micro">
-    <span>DRIEICE // RUST + OBJC2 + WEBKIT</span>
+    <span id="footer-version">DRIEICE // RUST + OBJC2 + WEBKIT</span>
     <span>OFFLINE FOLIO · ZERO EXTERNAL REQUESTS</span>
     <span>ARCHIVAL PLATES: THE METROPOLITAN MUSEUM OF ART (CC0 1.0)</span>
   </footer>
@@ -613,12 +624,67 @@
         }
       }
 
+      function formatVersionTag(raw) {
+        if (!raw || typeof raw !== "string") return "";
+        var trimmed = raw.trim();
+        if (!trimmed) return "";
+        return trimmed.charAt(0).toLowerCase() === "v" ? trimmed : "v" + trimmed;
+      }
+
+      function renderUpdateBanner(update, versionTag) {
+        var banner = document.getElementById("update-banner");
+        var tagEl = document.getElementById("update-banner-tag");
+        var textEl = document.getElementById("update-banner-text");
+        var ctaEl = document.getElementById("btn-install-update");
+        if (!banner) return;
+
+        var status = update && typeof update.status === "string" ? update.status : "idle";
+        if (status === "available") {
+          var latestTag = formatVersionTag(update.latest_version) || "NEW VERSION";
+          banner.hidden = false;
+          if (tagEl) tagEl.textContent = "NEW RELEASE";
+          if (textEl) {
+            textEl.textContent = "NEW RELEASE AVAILABLE // " + latestTag.toUpperCase() +
+              (versionTag ? " (CURRENT " + versionTag.toUpperCase() + ")" : "");
+          }
+          if (ctaEl) {
+            ctaEl.hidden = false;
+            ctaEl.disabled = false;
+            ctaEl.textContent = "[ UPGRADE & RELAUNCH ↗ ]";
+          }
+        } else if (status === "downloading") {
+          var msg = (update.message && String(update.message).trim()) || "DOWNLOADING & VERIFYING UPDATE…";
+          banner.hidden = false;
+          if (tagEl) tagEl.textContent = "UPDATING";
+          if (textEl) textEl.textContent = msg.toUpperCase();
+          if (ctaEl) {
+            ctaEl.hidden = true;
+            ctaEl.disabled = true;
+          }
+        } else {
+          banner.hidden = true;
+        }
+      }
+
       function renderState(state) {
         if (!state || typeof state !== "object") return;
 
         if (state.theme) {
           applyTheme(state.theme);
         }
+
+        var versionTag = formatVersionTag(state.version);
+        if (versionTag) {
+          var editionEl = document.getElementById("hero-edition");
+          if (editionEl) {
+            editionEl.textContent = "ISSUE NO. 01 · NATIVE MACOS WEBKIT RUNTIME · " + versionTag.toUpperCase();
+          }
+          var footerVer = document.getElementById("footer-version");
+          if (footerVer) {
+            footerVer.textContent = "DRIEICE " + versionTag.toUpperCase() + " // RUST + OBJC2 + WEBKIT";
+          }
+        }
+        renderUpdateBanner(state.update, versionTag);
 
         if (Array.isArray(state.search_engines) && state.search_engines.length > 0) {
           activeEngines = state.search_engines;
@@ -799,6 +865,13 @@
           if (!postNative({ action: "open_system" })) {
             window.location.href = "drieice://system";
           }
+        });
+      }
+
+      var btnInstallUpdate = document.getElementById("btn-install-update");
+      if (btnInstallUpdate) {
+        btnInstallUpdate.addEventListener("click", function () {
+          postNative({ action: "install_update" });
         });
       }
 

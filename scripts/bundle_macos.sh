@@ -38,6 +38,10 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 cp "${BIN_PATH}" "${MACOS_DIR}/drieice"
 chmod +x "${MACOS_DIR}/drieice"
 cp "${ROOT_DIR}/assets/Info.plist" "${CONTENTS_DIR}/Info.plist"
+VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "${ROOT_DIR}/Cargo.toml" | head -n 1)"
+if [[ -n "${VERSION}" && -x /usr/libexec/PlistBuddy ]]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${CONTENTS_DIR}/Info.plist"
+fi
 cp "${ICON_SRC}" "${RESOURCES_DIR}/AppIcon.icns"
 cp -R "${PUBLIC_SRC}" "${RESOURCES_DIR}/public"
 find "${RESOURCES_DIR}/public" -name '.DS_Store' -delete

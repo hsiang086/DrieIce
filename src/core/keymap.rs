@@ -29,6 +29,8 @@ pub enum Command {
     CopyCurrentUrl,
     TogglePinTab,
     GoHome,
+    CheckForUpdates,
+    InstallUpdate,
     Escape,
 }
 
@@ -48,6 +50,7 @@ pub const PALETTE_COMMANDS: &[Command] = &[
     Command::ReopenClosedTab,
     Command::FindInPage,
     Command::ReloadFromOrigin,
+    Command::CheckForUpdates,
 ];
 
 impl Command {
@@ -81,6 +84,8 @@ impl Command {
             Self::CopyCurrentUrl => "Copy Current URL",
             Self::TogglePinTab => "Pin / Unpin Active Tab",
             Self::GoHome => "Open Home Folio",
+            Self::CheckForUpdates => "Check for Updates",
+            Self::InstallUpdate => "Upgrade DrieIce & Relaunch",
             Self::Escape => "Dismiss",
         }
     }
@@ -115,6 +120,8 @@ impl Command {
             Self::CopyCurrentUrl => "⇧⌘C",
             Self::TogglePinTab => "⇧⌘P",
             Self::GoHome => "⇧⌘H",
+            Self::CheckForUpdates => "",
+            Self::InstallUpdate => "",
             Self::Escape => "⎋",
         }
     }
@@ -133,6 +140,7 @@ mod tests {
         assert!(PALETTE_COMMANDS.contains(&Command::CopyCurrentUrl));
         assert!(PALETTE_COMMANDS.contains(&Command::TogglePinTab));
         assert!(PALETTE_COMMANDS.contains(&Command::GoHome));
+        assert!(PALETTE_COMMANDS.contains(&Command::CheckForUpdates));
         assert_eq!(Command::ToggleTheme.label(), "Toggle Parchment / Obsidian Theme");
         assert_eq!(Command::ToggleTheme.shortcut_hint(), "⇧⌘D");
         assert_eq!(Command::OpenSystemLedger.label(), "Open System Ledger");
@@ -145,9 +153,15 @@ mod tests {
         assert_eq!(Command::TogglePinTab.shortcut_hint(), "⇧⌘P");
         assert_eq!(Command::GoHome.label(), "Open Home Folio");
         assert_eq!(Command::GoHome.shortcut_hint(), "⇧⌘H");
+        assert_eq!(Command::CheckForUpdates.label(), "Check for Updates");
+        assert_eq!(Command::CheckForUpdates.shortcut_hint(), "");
+        assert_eq!(Command::InstallUpdate.label(), "Upgrade DrieIce & Relaunch");
+        assert_eq!(Command::InstallUpdate.shortcut_hint(), "");
         for &cmd in PALETTE_COMMANDS {
             assert!(!cmd.label().is_empty());
-            assert!(!cmd.shortcut_hint().is_empty());
+            if cmd != Command::CheckForUpdates {
+                assert!(!cmd.shortcut_hint().is_empty());
+            }
         }
         assert_eq!(Command::SwitchToTab(0), Command::SwitchToTab(0));
         assert_ne!(Command::SwitchToTab(0), Command::SwitchToTab(1));
