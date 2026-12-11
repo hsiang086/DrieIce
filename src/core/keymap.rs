@@ -1,0 +1,113 @@
+/// High-level keyboard commands dispatched from AppKit menus and shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Command {
+    FocusOmnibar,
+    NewTab,
+    NewPrivateTab,
+    CloseTab,
+    ReopenClosedTab,
+    /// Zero-based tab index (`Cmd+1` -> `0`, ..., `Cmd+8` -> `7`, `Cmd+9` -> last tab).
+    SwitchToTab(usize),
+    NextTab,
+    PrevTab,
+    Back,
+    Forward,
+    Reload,
+    ReloadFromOrigin,
+    FindInPage,
+    QuickSwitcher,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    SuspendInactiveTabs,
+    ToggleShield,
+    ToggleChrome,
+    ToggleDevTools,
+    Escape,
+}
+
+/// Commands surfaced as quick actions in the `Cmd+K` Quick Switcher palette.
+pub const PALETTE_COMMANDS: &[Command] = &[
+    Command::SuspendInactiveTabs,
+    Command::ToggleShield,
+    Command::ToggleChrome,
+    Command::NewPrivateTab,
+    Command::ToggleDevTools,
+    Command::ReopenClosedTab,
+    Command::FindInPage,
+    Command::ReloadFromOrigin,
+];
+
+impl Command {
+    /// Human-readable action label for menus and the Quick Switcher.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::FocusOmnibar => "Focus Address Bar",
+            Self::NewTab => "New Tab",
+            Self::NewPrivateTab => "New Private Tab",
+            Self::CloseTab => "Close Tab",
+            Self::ReopenClosedTab => "Reopen Closed Tab",
+            Self::SwitchToTab(_) => "Switch to Tab",
+            Self::NextTab => "Next Tab",
+            Self::PrevTab => "Previous Tab",
+            Self::Back => "Back",
+            Self::Forward => "Forward",
+            Self::Reload => "Reload",
+            Self::ReloadFromOrigin => "Hard Reload",
+            Self::FindInPage => "Find in Page",
+            Self::QuickSwitcher => "Quick Switcher",
+            Self::ZoomIn => "Zoom In",
+            Self::ZoomOut => "Zoom Out",
+            Self::ZoomReset => "Actual Size",
+            Self::SuspendInactiveTabs => "Suspend Inactive Tabs",
+            Self::ToggleShield => "Toggle Shield",
+            Self::ToggleChrome => "Toggle Zen Mode",
+            Self::ToggleDevTools => "Toggle Web Inspector",
+            Self::Escape => "Dismiss",
+        }
+    }
+
+    /// Display shortcut hint for the Quick Switcher UI.
+    pub const fn shortcut_hint(self) -> &'static str {
+        match self {
+            Self::FocusOmnibar => "⌘L",
+            Self::NewTab => "⌘T",
+            Self::NewPrivateTab => "⇧⌘N",
+            Self::CloseTab => "⌘W",
+            Self::ReopenClosedTab => "⇧⌘T",
+            Self::SwitchToTab(_) => "⌘1–9",
+            Self::NextTab => "⌃⇥",
+            Self::PrevTab => "⇧⌃⇥",
+            Self::Back => "⌘[",
+            Self::Forward => "⌘]",
+            Self::Reload => "⌘R",
+            Self::ReloadFromOrigin => "⇧⌘R",
+            Self::FindInPage => "⌘F",
+            Self::QuickSwitcher => "⌘K",
+            Self::ZoomIn => "⌘+",
+            Self::ZoomOut => "⌘-",
+            Self::ZoomReset => "⌘0",
+            Self::SuspendInactiveTabs => "⌥⌘S",
+            Self::ToggleShield => "⇧⌘S",
+            Self::ToggleChrome => "⇧⌘B",
+            Self::ToggleDevTools => "⌥⌘I",
+            Self::Escape => "⎋",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_commands_have_labels_and_shortcuts() {
+        assert!(!PALETTE_COMMANDS.is_empty());
+        for &cmd in PALETTE_COMMANDS {
+            assert!(!cmd.label().is_empty());
+            assert!(!cmd.shortcut_hint().is_empty());
+        }
+        assert_eq!(Command::SwitchToTab(0), Command::SwitchToTab(0));
+        assert_ne!(Command::SwitchToTab(0), Command::SwitchToTab(1));
+    }
+}
