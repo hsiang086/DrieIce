@@ -167,6 +167,16 @@ define_class!(
             self.dispatch(Command::ToggleDevTools);
         }
 
+        #[unsafe(method(cmdToggleTheme:))]
+        fn cmd_toggle_theme(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::ToggleTheme);
+        }
+
+        #[unsafe(method(cmdOpenSystemLedger:))]
+        fn cmd_open_system_ledger(&self, _sender: Option<&AnyObject>) {
+            self.dispatch(Command::OpenSystemLedger);
+        }
+
         #[unsafe(method(cmdSwitchTab1:))]
         fn cmd_switch_tab_1(&self, _sender: Option<&AnyObject>) {
             self.dispatch(Command::SwitchToTab(0));
@@ -255,11 +265,32 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
 
     // 1. DrieIce (Application menu)
     let app_menu = new_submenu(mtm, "DrieIce");
-    add_responder_item(mtm, &app_menu, "About DrieIce", sel!(orderFrontStandardAboutPanel:), "", NSEventModifierFlags::empty());
+    add_responder_item(
+        mtm,
+        &app_menu,
+        "About DrieIce",
+        sel!(orderFrontStandardAboutPanel:),
+        "",
+        NSEventModifierFlags::empty(),
+    );
     app_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_responder_item(mtm, &app_menu, "Hide DrieIce", sel!(hide:), "h", cmd);
-    add_responder_item(mtm, &app_menu, "Hide Others", sel!(hideOtherApplications:), "h", cmd_opt);
-    add_responder_item(mtm, &app_menu, "Show All", sel!(unhideAllApplications:), "", NSEventModifierFlags::empty());
+    add_responder_item(
+        mtm,
+        &app_menu,
+        "Hide Others",
+        sel!(hideOtherApplications:),
+        "h",
+        cmd_opt,
+    );
+    add_responder_item(
+        mtm,
+        &app_menu,
+        "Show All",
+        sel!(unhideAllApplications:),
+        "",
+        NSEventModifierFlags::empty(),
+    );
     app_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_responder_item(mtm, &app_menu, "Quit DrieIce", sel!(terminate:), "q", cmd);
     attach_submenu(mtm, &main_menu, "DrieIce", &app_menu);
@@ -267,12 +298,44 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
     // 2. File menu
     let file_menu = new_submenu(mtm, "File");
     add_action_item(mtm, &file_menu, "New Tab", sel!(cmdNewTab:), "t", cmd, target);
-    add_action_item(mtm, &file_menu, "New Private Tab", sel!(cmdNewPrivateTab:), "n", cmd_shift, target);
-    add_action_item(mtm, &file_menu, "Focus Address Bar", sel!(cmdFocusOmnibar:), "l", cmd, target);
-    add_action_item(mtm, &file_menu, "Quick Switcher", sel!(cmdQuickSwitcher:), "k", cmd, target);
+    add_action_item(
+        mtm,
+        &file_menu,
+        "New Private Tab",
+        sel!(cmdNewPrivateTab:),
+        "n",
+        cmd_shift,
+        target,
+    );
+    add_action_item(
+        mtm,
+        &file_menu,
+        "Focus Address Bar",
+        sel!(cmdFocusOmnibar:),
+        "l",
+        cmd,
+        target,
+    );
+    add_action_item(
+        mtm,
+        &file_menu,
+        "Quick Switcher",
+        sel!(cmdQuickSwitcher:),
+        "k",
+        cmd,
+        target,
+    );
     file_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_action_item(mtm, &file_menu, "Close Tab", sel!(cmdCloseTab:), "w", cmd, target);
-    add_action_item(mtm, &file_menu, "Reopen Closed Tab", sel!(cmdReopenClosedTab:), "t", cmd_shift, target);
+    add_action_item(
+        mtm,
+        &file_menu,
+        "Reopen Closed Tab",
+        sel!(cmdReopenClosedTab:),
+        "t",
+        cmd_shift,
+        target,
+    );
     attach_submenu(mtm, &main_menu, "File", &file_menu);
 
     // 3. Edit menu (responder chain for native copy/paste/undo/select-all in WebView & NSTextField)
@@ -285,21 +348,80 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
     add_responder_item(mtm, &edit_menu, "Paste", sel!(paste:), "v", cmd);
     add_responder_item(mtm, &edit_menu, "Select All", sel!(selectAll:), "a", cmd);
     edit_menu.addItem(&NSMenuItem::separatorItem(mtm));
-    add_action_item(mtm, &edit_menu, "Find in Page…", sel!(cmdFindInPage:), "f", cmd, target);
+    add_action_item(
+        mtm,
+        &edit_menu,
+        "Find in Page…",
+        sel!(cmdFindInPage:),
+        "f",
+        cmd,
+        target,
+    );
     attach_submenu(mtm, &main_menu, "Edit", &edit_menu);
 
     // 4. View menu
     let view_menu = new_submenu(mtm, "View");
     add_action_item(mtm, &view_menu, "Reload Page", sel!(cmdReload:), "r", cmd, target);
-    add_action_item(mtm, &view_menu, "Hard Reload", sel!(cmdReloadFromOrigin:), "r", cmd_shift, target);
+    add_action_item(
+        mtm,
+        &view_menu,
+        "Hard Reload",
+        sel!(cmdReloadFromOrigin:),
+        "r",
+        cmd_shift,
+        target,
+    );
     view_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_action_item(mtm, &view_menu, "Zoom In", sel!(cmdZoomIn:), "=", cmd, target);
     add_action_item(mtm, &view_menu, "Zoom Out", sel!(cmdZoomOut:), "-", cmd, target);
     add_action_item(mtm, &view_menu, "Actual Size", sel!(cmdZoomReset:), "0", cmd, target);
     view_menu.addItem(&NSMenuItem::separatorItem(mtm));
-    add_action_item(mtm, &view_menu, "Toggle Shield", sel!(cmdToggleShield:), "s", cmd_shift, target);
-    add_action_item(mtm, &view_menu, "Toggle Zen Mode", sel!(cmdToggleChrome:), "b", cmd_shift, target);
-    add_action_item(mtm, &view_menu, "Toggle Web Inspector", sel!(cmdToggleDevTools:), "i", cmd_opt, target);
+    add_action_item(
+        mtm,
+        &view_menu,
+        "Toggle Theme",
+        sel!(cmdToggleTheme:),
+        "d",
+        cmd_shift,
+        target,
+    );
+    add_action_item(
+        mtm,
+        &view_menu,
+        "System Ledger",
+        sel!(cmdOpenSystemLedger:),
+        "y",
+        cmd_shift,
+        target,
+    );
+    view_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    add_action_item(
+        mtm,
+        &view_menu,
+        "Toggle Shield",
+        sel!(cmdToggleShield:),
+        "s",
+        cmd_shift,
+        target,
+    );
+    add_action_item(
+        mtm,
+        &view_menu,
+        "Toggle Zen Mode",
+        sel!(cmdToggleChrome:),
+        "b",
+        cmd_shift,
+        target,
+    );
+    add_action_item(
+        mtm,
+        &view_menu,
+        "Toggle Web Inspector",
+        sel!(cmdToggleDevTools:),
+        "i",
+        cmd_opt,
+        target,
+    );
     attach_submenu(mtm, &main_menu, "View", &view_menu);
 
     // 5. History menu
@@ -310,10 +432,34 @@ fn build_menu_bar(mtm: MainThreadMarker, delegate: &AppDelegate) -> Retained<NSM
 
     // 6. Tabs menu
     let tabs_menu = new_submenu(mtm, "Tabs");
-    add_action_item(mtm, &tabs_menu, "Next Tab", sel!(cmdNextTab:), NS_RIGHT_ARROW_FUNCTION_KEY, cmd_opt, target);
-    add_action_item(mtm, &tabs_menu, "Previous Tab", sel!(cmdPrevTab:), NS_LEFT_ARROW_FUNCTION_KEY, cmd_opt, target);
+    add_action_item(
+        mtm,
+        &tabs_menu,
+        "Next Tab",
+        sel!(cmdNextTab:),
+        NS_RIGHT_ARROW_FUNCTION_KEY,
+        cmd_opt,
+        target,
+    );
+    add_action_item(
+        mtm,
+        &tabs_menu,
+        "Previous Tab",
+        sel!(cmdPrevTab:),
+        NS_LEFT_ARROW_FUNCTION_KEY,
+        cmd_opt,
+        target,
+    );
     tabs_menu.addItem(&NSMenuItem::separatorItem(mtm));
-    add_action_item(mtm, &tabs_menu, "Suspend Inactive Tabs", sel!(cmdSuspendInactiveTabs:), "s", cmd_opt, target);
+    add_action_item(
+        mtm,
+        &tabs_menu,
+        "Suspend Inactive Tabs",
+        sel!(cmdSuspendInactiveTabs:),
+        "s",
+        cmd_opt,
+        target,
+    );
     tabs_menu.addItem(&NSMenuItem::separatorItem(mtm));
 
     let tab_items = [

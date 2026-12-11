@@ -1,0 +1,50 @@
+{
+  "hero": {
+    "filename": "hero-engraving.jpg",
+    "title": "Melencolia I",
+    "artist": "Albrecht Dürer",
+    "date": "1514",
+    "institution": "The Metropolitan Museum of Art",
+    "object_id": "MET DP815742",
+    "license": "CC0 1.0 Public Domain",
+    "medium": "Engraving on laid paper",
+    "width": 842,
+    "height": 1080
+  },
+  "arch": {
+    "filename": "arch-plate.jpg",
+    "title": "The Pier with a Lamp, Plate XV from Carceri d'Invenzione",
+    "artist": "Giovanni Battista Piranesi",
+    "date": "1761",
+    "institution": "The Metropolitan Museum of Art",
+    "object_id": "MET DP828181",
+    "license": "CC0 1.0 Public Domain",
+    "medium": "Etching and engraving on laid paper",
+    "width": 840,
+    "height": 634
+  },
+  "systems": {
+    "filename": "systems-plate.jpg",
+    "title": "Perspectiva Corporum Regularium (Rhombic Triacontahedron)",
+    "artist": "Wenzel Jamnitzer (etched by Jost Amman)",
+    "date": "1568",
+    "institution": "The Metropolitan Museum of Art",
+    "object_id": "MET DP239933",
+    "license": "CC0 1.0 Public Domain",
+    "medium": "Copperplate engraving on laid paper",
+    "width": 818,
+    "height": 840
+  },
+  "astro": {
+    "filename": "astro-plate.jpg",
+    "title": "The Celestial Map: Northern Hemisphere",
+    "artist": "Albrecht Dürer",
+    "date": "1515",
+    "institution": "The Metropolitan Museum of Art",
+    "object_id": "MET DP102235",
+    "license": "CC0 1.0 Public Domain",
+    "medium": "Woodcut on laid paper",
+    "width": 763,
+    "height": 840
+  }
+}

@@ -1,6 +1,8 @@
 pub mod app;
 pub mod blocker_bridge;
 pub mod memory;
+pub mod scheme_handler;
+pub mod theme;
 pub mod webview;
 pub mod window;
 

@@ -4,9 +4,80 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_SEARCH_TEMPLATE: &str = "https://duckduckgo.com/?q={query}";
-pub const DEFAULT_HOMEPAGE: &str = "https://duckduckgo.com";
+pub const DEFAULT_HOMEPAGE: &str = "drieice://newtab";
 pub const DEFAULT_MAX_WARM_TABS: usize = 3;
 pub const DEFAULT_IDLE_SUSPEND_SECS: u64 = 120;
+
+/// Editorial color theme preference for native AppKit chrome and `drieice://` folios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePreference {
+    #[default]
+    Parchment,
+    Obsidian,
+}
+
+impl ThemePreference {
+    /// Returns the lowercase wire/CSS theme identifier (`"parchment"` or `"obsidian"`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Parchment => "parchment",
+            Self::Obsidian => "obsidian",
+        }
+    }
+
+    /// Returns the opposite editorial theme.
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Parchment => Self::Obsidian,
+            Self::Obsidian => Self::Parchment,
+        }
+    }
+}
+
+/// Curated bookmark entry displayed in the `drieice://newtab` Reading Room.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bookmark {
+    pub label: String,
+    pub url: String,
+    pub tag: String,
+}
+
+/// Default Reading Room bookmarks for first-run installations.
+pub fn default_bookmarks() -> Vec<Bookmark> {
+    vec![
+        Bookmark {
+            label: "Hacker News".to_string(),
+            url: "https://news.ycombinator.com".to_string(),
+            tag: "WIRE".to_string(),
+        },
+        Bookmark {
+            label: "GitHub".to_string(),
+            url: "https://github.com".to_string(),
+            tag: "CODE".to_string(),
+        },
+        Bookmark {
+            label: "Wikipedia".to_string(),
+            url: "https://en.wikipedia.org".to_string(),
+            tag: "ARCHIVE".to_string(),
+        },
+        Bookmark {
+            label: "Lobste.rs".to_string(),
+            url: "https://lobste.rs".to_string(),
+            tag: "COMPUTE".to_string(),
+        },
+        Bookmark {
+            label: "Rust Docs".to_string(),
+            url: "https://docs.rs".to_string(),
+            tag: "MANUAL".to_string(),
+        },
+        Bookmark {
+            label: "arXiv".to_string(),
+            url: "https://arxiv.org".to_string(),
+            tag: "PAPERS".to_string(),
+        },
+    ]
+}
 
 /// Persistent user configuration loaded from `~/.config/drieice/config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +97,10 @@ pub struct BrowserConfig {
     pub auto_hide_single_tab: bool,
     /// Whether newly opened tabs default to ephemeral (non-persistent) sessions.
     pub ephemeral_by_default: bool,
+    /// Editorial theme (`parchment` default or `obsidian` inverted dark).
+    pub theme: ThemePreference,
+    /// Reading Room bookmarks surfaced on `drieice://newtab`.
+    pub bookmarks: Vec<Bookmark>,
 }
 
 impl Default for BrowserConfig {
@@ -38,6 +113,8 @@ impl Default for BrowserConfig {
             blocker_enabled: true,
             auto_hide_single_tab: true,
             ephemeral_by_default: false,
+            theme: ThemePreference::Parchment,
+            bookmarks: default_bookmarks(),
         }
     }
 }
@@ -127,12 +204,34 @@ mod tests {
     fn defaults_match_spec() {
         let cfg = BrowserConfig::default();
         assert_eq!(cfg.search_engine_template, "https://duckduckgo.com/?q={query}");
-        assert_eq!(cfg.homepage, "https://duckduckgo.com");
+        assert_eq!(cfg.homepage, "drieice://newtab");
         assert_eq!(cfg.max_warm_tabs, 3);
         assert_eq!(cfg.idle_suspend_secs, 120);
         assert!(cfg.blocker_enabled);
         assert!(cfg.auto_hide_single_tab);
         assert!(!cfg.ephemeral_by_default);
+        assert_eq!(cfg.theme, ThemePreference::Parchment);
+        assert_eq!(cfg.bookmarks.len(), 6);
+        assert_eq!(cfg.bookmarks[0].label, "Hacker News");
+        assert_eq!(cfg.bookmarks[5].label, "arXiv");
+    }
+
+    #[test]
+    fn theme_preference_helpers_and_serde() {
+        assert_eq!(ThemePreference::default(), ThemePreference::Parchment);
+        assert_eq!(ThemePreference::Parchment.as_str(), "parchment");
+        assert_eq!(ThemePreference::Obsidian.as_str(), "obsidian");
+        assert_eq!(ThemePreference::Parchment.toggled(), ThemePreference::Obsidian);
+        assert_eq!(ThemePreference::Obsidian.toggled(), ThemePreference::Parchment);
+
+        assert_eq!(
+            serde_json::to_string(&ThemePreference::Parchment).unwrap(),
+            "\"parchment\""
+        );
+        assert_eq!(
+            serde_json::from_str::<ThemePreference>("\"obsidian\"").unwrap(),
+            ThemePreference::Obsidian
+        );
     }
 
     #[test]
@@ -147,6 +246,12 @@ mod tests {
             blocker_enabled: false,
             auto_hide_single_tab: false,
             ephemeral_by_default: true,
+            theme: ThemePreference::Obsidian,
+            bookmarks: vec![Bookmark {
+                label: "Docs".to_string(),
+                url: "https://docs.rs".to_string(),
+                tag: "MANUAL".to_string(),
+            }],
         };
 
         original.save_to(&path).expect("save should succeed");
@@ -175,6 +280,7 @@ mod tests {
         let dir = unique_temp_dir("partial");
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.json");
+        // Backwards-compatible legacy config JSON without `theme` or `bookmarks`.
         fs::write(
             &path,
             r#"{"max_warm_tabs": 2, "search_engine_template": "   ", "homepage": ""}"#,
@@ -187,6 +293,8 @@ mod tests {
         assert_eq!(loaded.search_engine_template, DEFAULT_SEARCH_TEMPLATE);
         assert_eq!(loaded.homepage, DEFAULT_HOMEPAGE);
         assert!(loaded.blocker_enabled);
+        assert_eq!(loaded.theme, ThemePreference::Parchment);
+        assert_eq!(loaded.bookmarks, default_bookmarks());
 
         let _ = fs::remove_dir_all(&dir);
     }

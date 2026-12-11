@@ -10,18 +10,23 @@ use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOn
 use objc2_app_kit::{NSEventModifierFlags, NSWorkspace};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{
-    NSDictionary, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSNumber, NSObject,
+    NSDictionary, NSError, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSNumber, NSObject,
     NSObjectNSKeyValueCoding, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString,
     NSURLRequest, NSURL,
 };
 use objc2_web_kit::{
-    WKContentRuleList, WKFindConfiguration, WKFindResult, WKInactiveSchedulingPolicy,
+    WKContentRuleList, WKFindConfiguration, WKFindResult, WKInactiveSchedulingPolicy, WKNavigation,
     WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationType,
-    WKUIDelegate, WKUserContentController, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKScriptMessage, WKScriptMessageHandler, WKUIDelegate, WKURLSchemeHandler,
+    WKUserContentController, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
     WKWindowFeatures,
 };
 
 use crate::core::tabs::TabId;
+use crate::platform::macos::scheme_handler::DrieIceSchemeHandler;
+
+const SCRIPT_HANDLER_NAME: &str = "drieice";
+const INTERNAL_SCHEME: &str = "drieice";
 
 const KVO_KEY_PATHS: &[&str] = &[
     "title",
@@ -57,6 +62,9 @@ pub enum WebViewEvent {
     WindowOpen {
         url: String,
     },
+    /// JSON command payload sent strictly from a `drieice://` origin via
+    /// `window.webkit.messageHandlers.drieice.postMessage(...)`.
+    InternalAction(String),
 }
 
 struct WebViewBridgeIvars {
@@ -70,6 +78,8 @@ define_class!(
     // - `NSObject` has no special subclassing requirements.
     // - `WebViewBridge` does not implement `Drop` and holds no strong reference to `WKWebView`,
     //   preventing retain cycles.
+    // - `WKUserContentController` retains script message handlers; `WebViewHost::teardown`
+    //   unregisters `"drieice"` before drop to break the reference cleanly.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "DrieIceWebViewBridge"]
@@ -125,7 +135,7 @@ define_class!(
                         .and_then(|u| u.absoluteString())
                         .map(|s| s.to_string())
                         .unwrap_or_default();
-                    if !url.is_empty() {
+                    if !url.is_empty() && !url.starts_with("drieice://error") {
                         self.emit(WebViewEvent::UrlChanged(url));
                     }
                 }
@@ -154,6 +164,36 @@ define_class!(
     }
 
     unsafe impl NSObjectProtocol for WebViewBridge {}
+
+    unsafe impl WKScriptMessageHandler for WebViewBridge {
+        #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+        fn did_receive_script_message(
+            &self,
+            _user_content_controller: &WKUserContentController,
+            message: &WKScriptMessage,
+        ) {
+            if !self.ivars().active.get() {
+                return;
+            }
+
+            // SECURITY BOUNDARY: Only accept native bridge messages originating from `drieice://`.
+            // Silently ignore all `http://`, `https://`, `file://`, or other origins.
+            // SAFETY: Reading `WKScriptMessage.frameInfo.securityOrigin.protocol` on main thread.
+            let protocol = unsafe { message.frameInfo().securityOrigin().protocol() }.to_string();
+            if !protocol.eq_ignore_ascii_case(INTERNAL_SCHEME) {
+                return;
+            }
+
+            // SAFETY: Reading `WKScriptMessage.body` on main thread.
+            let body = unsafe { message.body() };
+            if let Some(ns_str) = body.downcast_ref::<NSString>() {
+                let payload = ns_str.to_string();
+                if !payload.is_empty() {
+                    self.emit(WebViewEvent::InternalAction(payload));
+                }
+            }
+        }
+    }
 
     unsafe impl WKNavigationDelegate for WebViewBridge {
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
@@ -225,6 +265,56 @@ define_class!(
 
             decision_handler.call((WKNavigationActionPolicy::Allow,));
         }
+
+        #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+        fn did_fail_provisional_navigation(
+            &self,
+            web_view: &WKWebView,
+            _navigation: Option<&WKNavigation>,
+            error: &NSError,
+        ) {
+            if !self.ivars().active.get() {
+                return;
+            }
+
+            let code = error.code();
+            let domain = error.domain().to_string();
+
+            // Ignore benign cancellations and policy-interrupted navigations (e.g. Cmd+Click,
+            // rapid redirects, `stopLoading()`, `mailto:` handoffs).
+            if code == -999
+                || (domain == "WebKitErrorDomain" && (code == 102 || code == 204))
+            {
+                return;
+            }
+
+            let failing_url_key = NSString::from_str("NSErrorFailingURLStringKey");
+            let failing_url = error
+                .userInfo()
+                .objectForKey(&failing_url_key)
+                .and_then(|obj| obj.downcast_ref::<NSString>().map(|s| s.to_string()))
+                .or_else(|| {
+                    // SAFETY: Reading `WKWebView.URL` on the main thread.
+                    unsafe { web_view.URL() }
+                        .and_then(|u| u.absoluteString())
+                        .map(|s| s.to_string())
+                })
+                .unwrap_or_default();
+
+            if failing_url.starts_with("drieice://error") {
+                return;
+            }
+
+            let description = error.localizedDescription().to_string();
+            let html = render_error_folio(&failing_url, &description, &domain, code);
+            let ns_html = NSString::from_str(&html);
+            let base_url = NSURL::URLWithString(&NSString::from_str("drieice://error"));
+
+            // SAFETY: Loading inline editorial error folio HTML on the main thread.
+            unsafe {
+                let _ = web_view.loadHTMLString_baseURL(&ns_html, base_url.as_deref());
+            }
+        }
     }
 
     unsafe impl WKUIDelegate for WebViewBridge {
@@ -280,8 +370,8 @@ impl WebViewBridge {
 }
 
 /// Owns a live `WKWebView`, its per-tab `WKUserContentController`, and its
-/// KVO/delegate bridge. Guarantees safe, idempotent teardown before drop so
-/// AppKit/WebKit never raise `NSInternalInconsistencyException` or leak cycles.
+/// KVO/delegate/script-handler bridge. Guarantees safe, idempotent teardown before
+/// drop so AppKit/WebKit never raise `NSInternalInconsistencyException` or leak cycles.
 pub struct WebViewHost {
     web_view: Retained<WKWebView>,
     user_content_controller: Retained<WKUserContentController>,
@@ -296,8 +386,11 @@ impl WebViewHost {
         tab_id: TabId,
         ephemeral: bool,
         rule_list: Option<&WKContentRuleList>,
+        scheme_handler: Option<&DrieIceSchemeHandler>,
         on_event: impl Fn(TabId, WebViewEvent) + 'static,
     ) -> Self {
+        let bridge = WebViewBridge::new(mtm, tab_id, Rc::new(on_event));
+
         // SAFETY: All WebKit configuration and `WKWebView` construction runs on the main thread
         // as guaranteed by `mtm: MainThreadMarker`.
         let (web_view, user_content_controller) = unsafe {
@@ -306,7 +399,19 @@ impl WebViewHost {
             if let Some(rules) = rule_list {
                 ucc.addContentRuleList(rules);
             }
+
+            let script_handler: &ProtocolObject<dyn WKScriptMessageHandler> =
+                ProtocolObject::from_ref(&*bridge);
+            let handler_name = NSString::from_str(SCRIPT_HANDLER_NAME);
+            ucc.addScriptMessageHandler_name(script_handler, &handler_name);
             config.setUserContentController(&ucc);
+
+            if let Some(handler) = scheme_handler {
+                let scheme_obj: &ProtocolObject<dyn WKURLSchemeHandler> =
+                    ProtocolObject::from_ref(handler);
+                let scheme_name = NSString::from_str(INTERNAL_SCHEME);
+                config.setURLSchemeHandler_forURLScheme(Some(scheme_obj), &scheme_name);
+            }
 
             let data_store = if ephemeral {
                 WKWebsiteDataStore::nonPersistentDataStore(mtm)
@@ -330,8 +435,6 @@ impl WebViewHost {
 
             (web_view, ucc)
         };
-
-        let bridge = WebViewBridge::new(mtm, tab_id, Rc::new(on_event));
 
         // SAFETY: `bridge` conforms to `WKNavigationDelegate` and `WKUIDelegate` (stored weakly
         // by `WKWebView`), and all KVO registrations are paired with exact removals in `teardown`.
@@ -377,6 +480,19 @@ impl WebViewHost {
             unsafe {
                 let _ = self.web_view.loadRequest(&request);
             }
+        }
+    }
+
+    /// Evaluates JavaScript in the page's main world (used for live theme/state sync on `drieice://` folios).
+    pub fn evaluate_js(&self, script: &str) {
+        if self.torn_down {
+            return;
+        }
+        let ns_script = NSString::from_str(script);
+        // SAFETY: Main-thread JavaScript evaluation with no completion handler.
+        unsafe {
+            self.web_view
+                .evaluateJavaScript_completionHandler(&ns_script, None);
         }
     }
 
@@ -459,14 +575,7 @@ impl WebViewHost {
     }
 
     pub fn clear_find(&self) {
-        let script = NSString::from_str(
-            "if (window.getSelection) { window.getSelection().removeAllRanges(); }",
-        );
-        // SAFETY: Main-thread JavaScript evaluation with no completion handler.
-        unsafe {
-            self.web_view
-                .evaluateJavaScript_completionHandler(&script, None);
-        }
+        self.evaluate_js("if (window.getSelection) { window.getSelection().removeAllRanges(); }");
     }
 
     pub fn developer_extras(&self) -> bool {
@@ -523,8 +632,9 @@ impl WebViewHost {
         unsafe { self.web_view.isLoading() }
     }
 
-    /// Explicitly unregisters all KVO observers, clears delegates, stops loading and media,
-    /// and removes the `WKWebView` from its superview. Idempotent and also enforced by `Drop`.
+    /// Explicitly unregisters all KVO observers, removes the `WKScriptMessageHandler`,
+    /// clears delegates, stops loading and media, and removes the `WKWebView` from its
+    /// superview. Idempotent and also enforced by `Drop`.
     pub fn teardown(&mut self) {
         if self.torn_down {
             return;
@@ -535,6 +645,8 @@ impl WebViewHost {
         // SAFETY:
         // - Every key path registered in `new()` with `kvo_context()` is removed exactly once
         //   before `web_view` or `bridge` can deallocate.
+        // - Removing script message handler `"drieice"` breaks `WKUserContentController`'s strong
+        //   reference to `bridge`.
         // - Weak delegates are cleared, loading/media are halted, and the view is detached from
         //   AppKit's view hierarchy on the main thread.
         unsafe {
@@ -545,13 +657,17 @@ impl WebViewHost {
                 observed.removeObserver_forKeyPath_context(observer, &ns_key, kvo_context());
             }
 
+            let handler_name = NSString::from_str(SCRIPT_HANDLER_NAME);
+            self.user_content_controller
+                .removeScriptMessageHandlerForName(&handler_name);
+            self.user_content_controller.removeAllContentRuleLists();
+
             self.web_view.setNavigationDelegate(None);
             self.web_view.setUIDelegate(None);
             self.web_view.stopLoading();
             self.web_view.pauseAllMediaPlaybackWithCompletionHandler(None);
             self.web_view
                 .closeAllMediaPresentationsWithCompletionHandler(None);
-            self.user_content_controller.removeAllContentRuleLists();
             self.web_view.removeFromSuperview();
         }
     }
@@ -560,5 +676,233 @@ impl WebViewHost {
 impl Drop for WebViewHost {
     fn drop(&mut self) {
         self.teardown();
+    }
+}
+
+fn html_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn render_error_folio(failing_url: &str, description: &str, domain: &str, code: isize) -> String {
+    let safe_url = html_escape(failing_url);
+    let safe_desc = html_escape(description);
+    let safe_domain = html_escape(domain);
+    let display_url = if safe_url.is_empty() {
+        "UNKNOWN ENDPOINT"
+    } else {
+        &safe_url
+    };
+
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en" data-theme="parchment">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ERR // Transmission Interrupted — DrieIce</title>
+<style>
+  :root {{
+    --bg: #F7F5F0;
+    --paper: #FFFFFF;
+    --ink: #0A0A0A;
+    --muted: #5A5852;
+    --rule: #0A0A0A;
+    --hairline: #C8C3B8;
+    --cobalt: #0022FF;
+    --plate-filter: grayscale(100%) contrast(1.4);
+    --plate-blend: multiply;
+  }}
+  @media (prefers-color-scheme: dark) {{
+    :root {{
+      --bg: #08080A;
+      --paper: #101014;
+      --ink: #F5F3EE;
+      --muted: #84848E;
+      --rule: #3A3A44;
+      --hairline: #24242C;
+      --cobalt: #3847FF;
+      --plate-filter: grayscale(100%) invert(1) contrast(1.4);
+      --plate-blend: screen;
+    }}
+  }}
+  * {{ box-sizing: border-box; border-radius: 0 !important; }}
+  html, body {{
+    margin: 0; padding: 0; min-height: 100vh;
+    background: var(--bg); color: var(--ink);
+    font-family: "Inter", -apple-system, "Helvetica Neue", sans-serif;
+  }}
+  .folio {{
+    min-height: 100vh;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    border-top: 1px solid var(--rule);
+  }}
+  .masthead {{
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 12px 24px; border-bottom: 1px solid var(--rule);
+    font-family: "JetBrains Mono", "SF Mono", "Menlo", monospace;
+    font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+  }}
+  .tag-err {{ color: var(--cobalt); font-weight: 600; }}
+  .split {{
+    display: grid; grid-template-columns: 1.35fr 1fr;
+  }}
+  .left {{
+    padding: 48px 40px; border-right: 1px solid var(--rule);
+    display: flex; flex-direction: column; justify-content: space-between; gap: 32px;
+  }}
+  .eyebrow {{
+    font-family: "JetBrains Mono", "SF Mono", "Menlo", monospace;
+    font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--cobalt); margin: 0 0 16px 0;
+  }}
+  h1 {{
+    font-family: "Instrument Serif", "Bodoni 72", "Didot", Georgia, serif;
+    font-weight: 400; font-size: clamp(44px, 6vw, 76px);
+    line-height: 0.94; letter-spacing: -0.025em; margin: 0 0 24px 0;
+  }}
+  h1 em {{ font-style: italic; color: var(--cobalt); }}
+  .ledger {{
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--hairline);
+    padding: 16px 0; margin: 0 0 28px 0;
+  }}
+  .row {{
+    display: grid; grid-template-columns: 130px 1fr; gap: 12px;
+    padding: 6px 0; font-size: 13px;
+  }}
+  .label {{
+    font-family: "JetBrains Mono", "SF Mono", "Menlo", monospace;
+    font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--muted);
+  }}
+  .value {{
+    font-family: "JetBrains Mono", "SF Mono", "Menlo", monospace;
+    font-size: 12px; word-break: break-all;
+  }}
+  .actions {{ display: flex; flex-wrap: wrap; gap: 12px; }}
+  button {{
+    cursor: pointer; padding: 12px 22px;
+    font-family: "JetBrains Mono", "SF Mono", "Menlo", monospace;
+    font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase;
+    border: 1px solid var(--rule); background: var(--paper); color: var(--ink);
+  }}
+  button.primary {{
+    background: var(--cobalt); border-color: var(--cobalt); color: #FFFFFF;
+  }}
+  button:hover {{ opacity: 0.9; }}
+  .right {{
+    position: relative; background: var(--bg);
+    display: flex; align-items: center; justify-content: center;
+    padding: 32px; overflow: hidden;
+  }}
+  .plate {{
+    max-width: 100%; max-height: 440px; object-fit: contain;
+    filter: var(--plate-filter); mix-blend-mode: var(--plate-blend);
+  }}
+  .foot {{
+    padding: 10px 24px; border-top: 1px solid var(--hairline);
+    font-family: "JetBrains Mono", "SF Mono", "Menlo", monospace;
+    font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--muted); display: flex; justify-content: space-between;
+  }}
+  @media (max-width: 760px) {{
+    .split {{ grid-template-columns: 1fr; }}
+    .left {{ border-right: none; border-bottom: 1px solid var(--rule); }}
+  }}
+</style>
+</head>
+<body>
+<div class="folio">
+  <header class="masthead">
+    <span class="tag-err">ERR // TRANSMISSION INTERRUPTED</span>
+    <span>CODE {code}</span>
+  </header>
+  <main class="split">
+    <section class="left">
+      <div>
+        <p class="eyebrow">WEBKIT PROVISIONAL NAVIGATION FAULT</p>
+        <h1>Signal <em>lost</em> in transit.</h1>
+        <div class="ledger">
+          <div class="row"><span class="label">ENDPOINT</span><span class="value">{display_url}</span></div>
+          <div class="row"><span class="label">DIAGNOSTIC</span><span class="value">{safe_desc}</span></div>
+          <div class="row"><span class="label">DOMAIN</span><span class="value">{safe_domain} ({code})</span></div>
+        </div>
+        <div class="actions">
+          <button id="retry-btn" class="primary" type="button" data-url="{safe_url}">[ RETRY &#8617; ]</button>
+          <button id="home-btn" type="button">[ NEW TAB FOLIO ]</button>
+        </div>
+      </div>
+    </section>
+    <aside class="right">
+      <img class="plate" src="drieice://assets/art/astro-plate.jpg" alt="Celestial diagram plate">
+    </aside>
+  </main>
+  <footer class="foot">
+    <span>DRIEICE // NATIVE WEBKIT ENGINE</span>
+    <span>PRESS &#8984;L TO ENTER NEW ADDRESS</span>
+  </footer>
+</div>
+<script>
+  (function () {{
+    var retryBtn = document.getElementById("retry-btn");
+    var homeBtn = document.getElementById("home-btn");
+    function post(payload) {{
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.drieice) {{
+        window.webkit.messageHandlers.drieice.postMessage(JSON.stringify(payload));
+        return true;
+      }}
+      return false;
+    }}
+    if (retryBtn) {{
+      retryBtn.addEventListener("click", function () {{
+        var target = retryBtn.getAttribute("data-url") || "";
+        if (!target) return;
+        if (!post({{ action: "navigate", input: target }})) {{
+          window.location.href = target;
+        }}
+      }});
+    }}
+    if (homeBtn) {{
+      homeBtn.addEventListener("click", function () {{
+        if (!post({{ action: "navigate", input: "drieice://newtab" }})) {{
+          window.location.href = "drieice://newtab";
+        }}
+      }});
+    }}
+  }})();
+</script>
+</body>
+</html>"#
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_folio_escapes_html_and_url_injection() {
+        let malicious_url = r#"https://evil.test/" onclick="alert(1)"><script>x</script>"#;
+        let malicious_desc = "<img src=x onerror=alert(2)> & 'quote'";
+        let html = render_error_folio(malicious_url, malicious_desc, "NSURLErrorDomain", -1003);
+
+        assert!(!html.contains("<script>x</script>"));
+        assert!(!html.contains("<img src=x"));
+        assert!(html.contains("&lt;script&gt;x&lt;/script&gt;"));
+        assert!(html.contains("&quot; onclick=&quot;alert(1)&quot;"));
+        assert!(html.contains("ERR // TRANSMISSION INTERRUPTED"));
+        assert!(html.contains("drieice://assets/art/astro-plate.jpg"));
     }
 }

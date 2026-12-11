@@ -1,7 +1,7 @@
 # PLAN.md — DrieIce
 
 ## Goal
-Build DrieIce, an ultra-minimal, keyboard-first native macOS web browser in Rust backed by AppKit and WebKit (`WKWebView`), featuring lossless tab suspension, compiled WebKit content blocking, ephemeral private tabs, Zen Mode, inline Find-in-Page, and a Quick Tab/Command Switcher.
+Build DrieIce, an ultra-minimal, keyboard-first native macOS web browser in Rust (AppKit + `WKWebView`) styled in a Cyber-Classical Editorial aesthetic (Parchment/Obsidian dual palette, 0px Swiss hairline grid, local OFL typography, CC0 museum engravings), with lossless tab suspension, compiled WebKit content blocking, ephemeral private tabs, Zen Mode, inline Find-in-Page, Quick Switcher, and offline `drieice://` folios.
 
 ## Stack & Commands
 - **Language / Toolchain:** Rust (`rustc 1.98.1`, macOS 15.8.1 x86_64)
@@ -16,19 +16,22 @@ Build DrieIce, an ultra-minimal, keyboard-first native macOS web browser in Rust
 - `src/lib.rs` — Exposes pure-Rust `pub mod core;` (zero AppKit/WebKit coupling).
 - `src/main.rs` — Loads `BrowserConfig`, re-exports `pub use drieice::core;`, declares `pub mod platform;`, calls `platform::macos::run(config)`.
 - `src/core/` — Pure-Rust browser logic:
-  - `config.rs`: `BrowserConfig` load/save at `~/.config/drieice/config.json`.
-  - `omnibar.rs`: `resolve_input(input, search_template)` and `display_url(url)`.
+  - `config.rs`: `BrowserConfig` (`ThemePreference::{Parchment, Obsidian}`, `Bookmark` + `default_bookmarks()`, `DEFAULT_HOMEPAGE = "drieice://newtab"`) load/save at `~/.config/drieice/config.json`.
+  - `omnibar.rs`: `resolve_input(input, search_template)` and `display_url(url)` (blank for `about:blank` & `drieice://newtab`).
   - `tabs.rs`: `TabId`, `TabLifecycle`, `TabRecord`, `TabManager` (LRU + idle suspension, pinned exemption, closed-tab stack).
-  - `blocker.rs`: `CompiledRuleBundle`, `compile_rules_json(custom_blocklist_path)` with starter third-party rules + custom `blocklist.txt` parser + FNV-1a-64 hash identifier.
-  - `keymap.rs`: `Command` enum for all browser keyboard commands.
+  - `blocker.rs`: `CompiledRuleBundle`, `compile_rules_json(custom_blocklist_path)` (52 third-party rules + custom `blocklist.txt` + FNV-1a-64 ID).
+  - `keymap.rs`: `Command` enum (including `ToggleTheme` `⇧⌘D`, `OpenSystemLedger` `⇧⌘Y`) & `PALETTE_COMMANDS`.
 - `src/platform/macos/` — Native AppKit & WebKit shell:
-  - `mod.rs`, `app.rs`, `window.rs`: `NSApplication`, menus, unified titlebar window, chrome/Zen mode, tab strip, inline Find bar, Quick Switcher.
-  - `webview.rs`, `blocker_bridge.rs`, `memory.rs`: `WKWebView` host with safe KVO teardown, `interactionState` snapshot/restore, `WKContentRuleListStore` caching, 15s sweeper timer.
-- `assets/Info.plist` & `scripts/bundle_macos.sh` — `.app` packaging.
+  - `theme.rs`: `EditorialPalette` (Parchment/Obsidian sRGB colors, Didone/mono/sans fonts, `tracked_label`).
+  - `scheme_handler.rs`: `DrieIceSchemeHandler` (`WKURLSchemeHandler`) serving `drieice://newtab`, `drieice://system`, `drieice://api/state.json`, `drieice://styles/*`, `drieice://assets/*` with canonical path-traversal guards.
+  - `webview.rs`, `blocker_bridge.rs`, `memory.rs`: `WKWebView` host with origin-locked `WKScriptMessageHandler` (`drieice`), editorial error folio, safe KVO/bridge teardown, `interactionState` snapshot/restore, `WKContentRuleListStore` caching, 15s sweeper timer, and `mach_task_basic_info` RSS.
+  - `mod.rs`, `app.rs`, `window.rs`: `NSApplication`, menus, 0px Swiss hairline chrome, index tab strip, opaque Find bar & Quick Switcher, live theme/state bridge.
+- `public/` & `scripts/` — Local OFL fonts, 4 Met CC0 museum engravings + `manifest.json`, `editorial.css`, `newtab.html`, `system.html`, `fetch_art.py`, `bundle_macos.sh`, and `assets/Info.plist`.
 
 ## Phased Roadmap
 - [x] Phase 1: Bootstrap project metadata, `Cargo.toml`, `src/lib.rs`, `src/main.rs`, `src/platform/mod.rs`
 - [x] Phase 2: Implement & unit-test pure-Rust `src/core/` (`config`, `omnibar`, `tabs`, `blocker`, `keymap`)
 - [x] Phase 3: Implement WebKit host, content-blocker bridge, and memory sweeper (`src/platform/macos/{webview,blocker_bridge,memory}.rs`)
 - [x] Phase 4: Implement AppKit application shell, menus, window chrome, tab strip, Find bar, Quick Switcher, and `.app` bundler
-- [x] Phase 5: Full audit, clippy, release build, `.app` bundle verification, and macOS smoke check
+- [x] Phase 5: MVP audit, clippy, release build, `.app` bundle verification, and macOS smoke check
+- [x] Phase 6: Initialize Git repo (`main`), Cyber-Classical Editorial UI/UX redesign (Parchment/Obsidian `theme.rs`, `DrieIceSchemeHandler`, origin-locked bridge, CC0 Met art & local OFL fonts, `newtab.html`/`system.html`), full audit & release bundle

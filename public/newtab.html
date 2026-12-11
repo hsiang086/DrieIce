@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="parchment">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DrieIce — Folio 01</title>
+  <link rel="stylesheet" href="drieice://styles/editorial.css">
+</head>
+<body>
+  <div class="archival-grain" aria-hidden="true"></div>
+
+  <!-- MASTHEAD STRIP -->
+  <header class="masthead" role="banner">
+    <div class="masthead__brand">
+      <span class="masthead__wordmark">DRIEICE</span>
+      <span class="micro masthead__folio">FOLIO 01 // READING DESK</span>
+    </div>
+
+    <div class="masthead__telemetry" aria-label="Runtime telemetry">
+      <div class="telemetry-cell micro">
+        <span class="telemetry-dot" aria-hidden="true"></span>
+        <span>WEBKIT</span>
+      </div>
+      <div class="telemetry-cell micro">
+        <span class="telemetry-dot" id="shield-dot" aria-hidden="true"></span>
+        <span id="telemetry-shield">SHIELD: ON</span>
+      </div>
+      <div class="telemetry-cell micro">
+        <span id="telemetry-warm">WARM CAP: 3</span>
+      </div>
+      <div class="telemetry-cell micro">
+        <span id="telemetry-rss">RSS: — MB</span>
+      </div>
+    </div>
+
+    <div class="masthead__actions">
+      <button type="button" class="masthead__btn micro" id="btn-theme" title="Toggle Parchment / Obsidian Theme (⇧⌘D)">
+        [ OBSIDIAN ]
+      </button>
+      <button type="button" class="masthead__btn masthead__btn--accent micro" id="btn-system" title="Open System Ledger (⇧⌘Y)">
+        [ SYSTEM LEDGER ↗ ]
+      </button>
+    </div>
+  </header>
+
+  <!-- ASYMMETRIC 58% / 42% SPLIT-PANE HERO -->
+  <main>
+    <section class="hero-split" aria-label="Command and edition hero">
+      <div class="hero-left">
+        <div>
+          <div class="hero-kicker micro">
+            <span>ISSUE NO. 01 · NATIVE MACOS WEBKIT RUNTIME</span>
+            <span class="micro-muted" id="hero-tab-count">0 TABS IN FOLIO</span>
+          </div>
+
+          <div class="hero-copy">
+            <h1 class="display-title">
+              Browse at the speed of <em>printed ink.</em>
+            </h1>
+            <p class="lead-copy">
+              An ultra-minimal macOS browser compiled in Rust against native AppKit and WebKit.
+              Automatic tab suspension, compiled content blocking, and zero telemetry.
+            </p>
+          </div>
+
+          <form class="command-form" id="command-form" autocomplete="off">
+            <label for="command-input" class="command-form__prefix micro" aria-label="Navigate or search">
+              CMD /
+            </label>
+            <input
+              id="command-input"
+              class="command-form__input"
+              type="text"
+              placeholder="ENTER URL OR SEARCH QUERY — DUCKDUCKGO"
+              spellcheck="false"
+              autocapitalize="off"
+              autocomplete="off"
+              autofocus
+            >
+            <button type="submit" class="command-form__submit micro">
+              [ EXECUTE ↗ ]
+            </button>
+          </form>
+        </div>
+
+        <div class="cheat-strip" aria-label="Keyboard shortcuts">
+          <div class="cheat-cell">
+            <span class="micro cheat-cell__key">⌘L</span>
+            <span class="micro cheat-cell__desc">ADDRESS BAR</span>
+          </div>
+          <div class="cheat-cell">
+            <span class="micro cheat-cell__key">⌘K</span>
+            <span class="micro cheat-cell__desc">SWITCHER</span>
+          </div>
+          <div class="cheat-cell">
+            <span class="micro cheat-cell__key">⌥⌘S</span>
+            <span class="micro cheat-cell__desc">SUSPEND IDLE</span>
+          </div>
+          <div class="cheat-cell">
+            <span class="micro cheat-cell__key">⇧⌘D</span>
+            <span class="micro cheat-cell__desc">THEME</span>
+          </div>
+          <div class="cheat-cell">
+            <span class="micro cheat-cell__key">⇧⌘B</span>
+            <span class="micro cheat-cell__desc">ZEN MODE</span>
+          </div>
+          <div class="cheat-cell">
+            <span class="micro cheat-cell__key">⇧⌘Y</span>
+            <span class="micro cheat-cell__desc">SYSTEM LEDGER</span>
+          </div>
+        </div>
+      </div>
+
+      <aside class="hero-right" aria-label="Featured museum engraving">
+        <div class="hero-plate-stage">
+          <span class="hero-plate-badge micro">PLATE 00 // DUOTONE</span>
+          <span class="hero-plate-stamp micro" id="hero-license">CC0 PUBLIC DOMAIN</span>
+          <img
+            class="hero-plate-stage__img"
+            src="drieice://assets/art/hero-engraving.jpg"
+            alt="Albrecht Dürer, Melencolia I, 1514 engraving"
+          >
+        </div>
+        <div class="hero-colophon">
+          <div>
+            <div class="hero-colophon__title" id="hero-caption-title">Melencolia I</div>
+            <span class="micro hero-colophon__meta" id="hero-caption-meta">
+              ALBRECHT DÜRER · 1514 · THE METROPOLITAN MUSEUM OF ART
+            </span>
+          </div>
+          <span class="micro hero-colophon__id" id="hero-caption-id">MET DP815742</span>
+        </div>
+      </aside>
+    </section>
+
+    <!-- LOWER 3-COLUMN SWISS EDITORIAL GRID -->
+    <section class="swiss-grid-3" aria-label="Reading room, session ledger, and native engine">
+      <!-- COLUMN 01: READING ROOM -->
+      <article class="folio-col">
+        <div class="folio-col__header">
+          <h2 class="section-heading">Reading Room</h2>
+          <span class="micro folio-col__index">[01]</span>
+        </div>
+
+        <div class="plate-frame">
+          <img
+            class="plate-frame__img"
+            src="drieice://assets/art/arch-plate.jpg"
+            alt="Giovanni Battista Piranesi architectural etching"
+          >
+        </div>
+        <div class="plate-caption micro">
+          <span class="plate-caption__work" id="arch-caption">PLATE I · PIRANESI · 1761</span>
+          <span id="arch-id">MET DP828181</span>
+        </div>
+
+        <div class="folio-col__body">
+          <div class="index-list" id="bookmarks-list" role="list"></div>
+        </div>
+      </article>
+
+      <!-- COLUMN 02: SESSION & MEMORY LEDGER -->
+      <article class="folio-col">
+        <div class="folio-col__header">
+          <h2 class="section-heading">Session &amp; Memory Ledger</h2>
+          <span class="micro folio-col__index">[02]</span>
+        </div>
+
+        <div class="plate-frame">
+          <img
+            class="plate-frame__img"
+            src="drieice://assets/art/systems-plate.jpg"
+            alt="Wenzel Jamnitzer geometric polyhedron copperplate engraving"
+          >
+        </div>
+        <div class="plate-caption micro">
+          <span class="plate-caption__work" id="systems-caption">PLATE II · JAMNITZER · 1568</span>
+          <span id="systems-id">MET DP239933</span>
+        </div>
+
+        <div class="folio-col__body">
+          <div id="tabs-ledger" role="list"></div>
+
+          <div class="folio-col__footer">
+            <span class="micro folio-col__footer-meta" id="ledger-summary">0 WARM · 0 SUSPENDED</span>
+            <button type="button" class="editorial-btn editorial-btn--flush micro" id="btn-suspend-inactive">
+              [ SUSPEND INACTIVE ]
+            </button>
+          </div>
+        </div>
+      </article>
+
+      <!-- COLUMN 03: NATIVE SHIELD & ENGINE -->
+      <article class="folio-col">
+        <div class="folio-col__header">
+          <h2 class="section-heading">Native Shield &amp; Engine</h2>
+          <span class="micro folio-col__index">[03]</span>
+        </div>
+
+        <div class="plate-frame">
+          <img
+            class="plate-frame__img"
+            src="drieice://assets/art/astro-plate.jpg"
+            alt="Albrecht Dürer celestial hemisphere woodcut"
+          >
+        </div>
+        <div class="plate-caption micro">
+          <span class="plate-caption__work" id="astro-caption">PLATE III · DÜRER · 1515</span>
+          <span id="astro-id">MET DP102235</span>
+        </div>
+
+        <div class="folio-col__body">
+          <div class="spec-grid">
+            <div class="spec-cell">
+              <span class="micro micro-muted">RESIDENT MEMORY</span>
+              <span class="spec-cell__value mono-num" id="stat-rss">— MB</span>
+            </div>
+            <div class="spec-cell">
+              <span class="micro micro-muted">BLOCKER RULES</span>
+              <span class="spec-cell__value spec-cell__value--cobalt mono-num" id="stat-rules">—</span>
+            </div>
+            <div class="spec-cell">
+              <span class="micro micro-muted">WARM TAB CAP</span>
+              <span class="spec-cell__value mono-num" id="stat-warm-cap">—</span>
+            </div>
+            <div class="spec-cell">
+              <span class="micro micro-muted">IDLE SUSPEND</span>
+              <span class="spec-cell__value mono-num" id="stat-idle">—</span>
+            </div>
+          </div>
+
+          <div class="action-matrix" aria-label="Quick browser actions">
+            <button type="button" class="action-tile micro" id="action-shield">
+              <span id="action-shield-label">TOGGLE SHIELD</span>
+              <span>⇧⌘S</span>
+            </button>
+            <button type="button" class="action-tile micro" id="action-private">
+              <span>PRIVATE TAB</span>
+              <span>⇧⌘N</span>
+            </button>
+            <button type="button" class="action-tile micro" id="action-zen">
+              <span>ZEN CHROME</span>
+              <span>⇧⌘B</span>
+            </button>
+            <button type="button" class="action-tile micro" id="action-system">
+              <span>SYSTEM DOSSIER</span>
+              <span>↗</span>
+            </button>
+          </div>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <footer class="colophon-footer micro">
+    <span>DRIEICE // RUST + OBJC2 + WEBKIT</span>
+    <span>OFFLINE FOLIO · ZERO EXTERNAL REQUESTS</span>
+    <span>ARCHIVAL PLATES: THE METROPOLITAN MUSEUM OF ART (CC0 1.0)</span>
+  </footer>
+
+  <script>
+    (function () {
+      "use strict";
+
+      function postNative(payload) {
+        try {
+          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.drieice) {
+            window.webkit.messageHandlers.drieice.postMessage(JSON.stringify(payload));
+            return true;
+          }
+        } catch (_) {
+          // Ignore when previewed outside WKWebView.
+        }
+        return false;
+      }
+
+      function applyTheme(theme) {
+        var resolved = theme === "obsidian" ? "obsidian" : "parchment";
+        document.documentElement.dataset.theme = resolved;
+        var btn = document.getElementById("btn-theme");
+        if (btn) {
+          btn.textContent = resolved === "obsidian" ? "[ PARCHMENT ]" : "[ OBSIDIAN ]";
+        }
+      }
+
+      function formatDuration(secs) {
+        if (typeof secs !== "number" || !isFinite(secs) || secs <= 0) return "—";
+        if (secs >= 60) {
+          var mins = Math.round(secs / 60);
+          return mins + "m";
+        }
+        return secs + "s";
+      }
+
+      function compactHost(url) {
+        if (!url) return "";
+        try {
+          if (url.indexOf("drieice://") === 0) return url;
+          var parsed = new URL(url);
+          return parsed.host.replace(/^www\./, "") + (parsed.pathname === "/" ? "" : parsed.pathname);
+        } catch (_) {
+          return url;
+        }
+      }
+
+      function renderBookmarks(bookmarks) {
+        var container = document.getElementById("bookmarks-list");
+        if (!container) return;
+        container.textContent = "";
+
+        var items = Array.isArray(bookmarks) ? bookmarks : [];
+        if (items.length === 0) {
+          var empty = document.createElement("div");
+          empty.className = "empty-ledger micro";
+          empty.textContent = "NO BOOKMARKS CONFIGURED IN TOML";
+          container.appendChild(empty);
+          return;
+        }
+
+        items.forEach(function (bm, idx) {
+          var row = document.createElement("button");
+          row.type = "button";
+          row.className = "index-row";
+          row.setAttribute("role", "listitem");
+
+          var num = document.createElement("span");
+          num.className = "micro micro-muted";
+          num.textContent = String(idx + 1).padStart(2, "0");
+
+          var main = document.createElement("span");
+          main.className = "index-row__main";
+
+          var label = document.createElement("span");
+          label.className = "index-row__label";
+          label.textContent = bm.label || bm.url || "Untitled";
+
+          var sub = document.createElement("span");
+          sub.className = "index-row__sub micro-muted";
+          sub.textContent = compactHost(bm.url || "");
+
+          main.appendChild(label);
+          main.appendChild(sub);
+
+          var tag = document.createElement("span");
+          tag.className = "micro tag-chip";
+          tag.textContent = (bm.tag || "LINK").toUpperCase() + " ↗";
+
+          row.appendChild(num);
+          row.appendChild(main);
+          row.appendChild(tag);
+
+          row.addEventListener("click", function () {
+            if (bm.url) {
+              postNative({ action: "navigate", input: bm.url });
+            }
+          });
+
+          container.appendChild(row);
+        });
+      }
+
+      function renderTabs(tabs) {
+        var container = document.getElementById("tabs-ledger");
+        var summary = document.getElementById("ledger-summary");
+        var heroCount = document.getElementById("hero-tab-count");
+        if (!container) return;
+        container.textContent = "";
+
+        var list = Array.isArray(tabs) ? tabs : [];
+        var warmCount = 0;
+        var suspendedCount = 0;
+
+        list.forEach(function (t) {
+          if (t.lifecycle === "suspended") suspendedCount += 1;
+          else warmCount += 1;
+        });
+
+        if (summary) {
+          summary.textContent = warmCount + " WARM · " + suspendedCount + " SUSPENDED";
+        }
+        if (heroCount) {
+          heroCount.textContent = list.length + (list.length === 1 ? " TAB IN FOLIO" : " TABS IN FOLIO");
+        }
+
+        if (list.length === 0) {
+          var empty = document.createElement("div");
+          empty.className = "empty-ledger micro";
+          empty.textContent = "NO ACTIVE TABS REPORTED";
+          container.appendChild(empty);
+          return;
+        }
+
+        list.slice(0, 7).forEach(function (tab, idx) {
+          var isActive = tab.lifecycle === "active";
+          var isSuspended = tab.lifecycle === "suspended";
+
+          var row = document.createElement("div");
+          row.className = "ledger-row" +
+            (isActive ? " ledger-row--active" : "") +
+            (isSuspended ? " ledger-row--suspended" : "");
+          row.setAttribute("role", "listitem");
+
+          var focusBtn = document.createElement("button");
+          focusBtn.type = "button";
+          focusBtn.className = "ledger-row__focus";
+          focusBtn.addEventListener("click", function () {
+            postNative({ action: "switch_tab", id: tab.id });
+          });
+
+          var top = document.createElement("div");
+          top.className = "ledger-row__top";
+
+          var num = document.createElement("span");
+          num.className = "micro micro-muted";
+          num.textContent = String(idx + 1).padStart(2, "0");
+          top.appendChild(num);
+
+          if (tab.is_ephemeral) {
+            var priv = document.createElement("span");
+            priv.className = "micro tag-chip tag-chip--inverted";
+            priv.textContent = "PRIV";
+            top.appendChild(priv);
+          }
+
+          if (isActive) {
+            var act = document.createElement("span");
+            act.className = "micro tag-chip tag-chip--cobalt";
+            act.textContent = "ACTIVE";
+            top.appendChild(act);
+          } else if (isSuspended) {
+            var zzz = document.createElement("span");
+            zzz.className = "micro tag-chip";
+            zzz.textContent = "ZZZ";
+            top.appendChild(zzz);
+          }
+
+          var title = document.createElement("span");
+          title.className = "ledger-row__title";
+          title.textContent = tab.title || compactHost(tab.url) || "Untitled Folio";
+          top.appendChild(title);
+
+          var urlEl = document.createElement("span");
+          urlEl.className = "ledger-row__url";
+          urlEl.textContent = compactHost(tab.url || "drieice://newtab");
+
+          focusBtn.appendChild(top);
+          focusBtn.appendChild(urlEl);
+
+          var controls = document.createElement("div");
+          controls.className = "ledger-row__controls";
+
+          var suspendBtn = document.createElement("button");
+          suspendBtn.type = "button";
+          suspendBtn.className = "cell-btn micro";
+          suspendBtn.textContent = "ZZZ";
+          suspendBtn.title = "Suspend tab";
+          suspendBtn.disabled = isActive || isSuspended;
+          suspendBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            postNative({ action: "suspend_tab", id: tab.id });
+          });
+
+          var closeBtn = document.createElement("button");
+          closeBtn.type = "button";
+          closeBtn.className = "cell-btn cell-btn--danger micro";
+          closeBtn.textContent = "×";
+          closeBtn.title = "Close tab";
+          closeBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            postNative({ action: "close_tab", id: tab.id });
+          });
+
+          controls.appendChild(suspendBtn);
+          controls.appendChild(closeBtn);
+
+          row.appendChild(focusBtn);
+          row.appendChild(controls);
+          container.appendChild(row);
+        });
+      }
+
+      function renderState(state) {
+        if (!state || typeof state !== "object") return;
+
+        if (state.theme) {
+          applyTheme(state.theme);
+        }
+
+        var rssLabel = typeof state.rss_mb === "number" && isFinite(state.rss_mb)
+          ? state.rss_mb.toFixed(1) + " MB"
+          : "— MB";
+
+        var telRss = document.getElementById("telemetry-rss");
+        if (telRss) telRss.textContent = "RSS: " + rssLabel;
+
+        var statRss = document.getElementById("stat-rss");
+        if (statRss) statRss.textContent = rssLabel;
+
+        var warmCap = typeof state.max_warm_tabs === "number" ? state.max_warm_tabs : 3;
+        var telWarm = document.getElementById("telemetry-warm");
+        if (telWarm) telWarm.textContent = "WARM CAP: " + warmCap;
+
+        var statWarm = document.getElementById("stat-warm-cap");
+        if (statWarm) statWarm.textContent = String(warmCap);
+
+        var statRules = document.getElementById("stat-rules");
+        if (statRules) {
+          statRules.textContent = typeof state.blocker_rule_count === "number"
+            ? String(state.blocker_rule_count)
+            : "—";
+        }
+
+        var statIdle = document.getElementById("stat-idle");
+        if (statIdle) statIdle.textContent = formatDuration(state.idle_suspend_secs);
+
+        var tabs = Array.isArray(state.tabs) ? state.tabs : [];
+        var activeTab = tabs.find(function (t) { return t.lifecycle === "active"; }) || tabs[0];
+        var shieldOn = activeTab ? Boolean(activeTab.is_shield_enabled) : true;
+
+        var telShield = document.getElementById("telemetry-shield");
+        if (telShield) telShield.textContent = shieldOn ? "SHIELD: ON" : "SHIELD: OFF";
+
+        var shieldDot = document.getElementById("shield-dot");
+        if (shieldDot) {
+          shieldDot.classList.toggle("telemetry-dot--muted", !shieldOn);
+        }
+
+        var actionShieldLabel = document.getElementById("action-shield-label");
+        if (actionShieldLabel) {
+          actionShieldLabel.textContent = shieldOn ? "SHIELD: ON" : "SHIELD: OFF";
+        }
+
+        renderBookmarks(state.bookmarks);
+        renderTabs(tabs);
+      }
+
+      function refreshState() {
+        return fetch("drieice://api/state.json", { cache: "no-store" })
+          .then(function (resp) {
+            if (!resp.ok) throw new Error("state HTTP " + resp.status);
+            return resp.json();
+          })
+          .then(renderState)
+          .catch(function () {
+            // Keep static shell clean if opened outside native handler.
+          });
+      }
+
+      function loadManifest() {
+        fetch("drieice://assets/art/manifest.json", { cache: "force-cache" })
+          .then(function (resp) {
+            if (!resp.ok) throw new Error("manifest HTTP " + resp.status);
+            return resp.json();
+          })
+          .then(function (manifest) {
+            if (manifest.hero) {
+              var h = manifest.hero;
+              var t = document.getElementById("hero-caption-title");
+              var m = document.getElementById("hero-caption-meta");
+              var id = document.getElementById("hero-caption-id");
+              var lic = document.getElementById("hero-license");
+              if (t) t.textContent = h.title || "Melencolia I";
+              if (m) m.textContent = [h.artist, h.date, h.institution].filter(Boolean).join(" · ").toUpperCase();
+              if (id) id.textContent = (h.object_id || "CC0").toUpperCase();
+              if (lic && h.license) lic.textContent = h.license.toUpperCase();
+            }
+            var plates = [
+              { key: "arch", num: "PLATE I", capId: "arch-caption", objId: "arch-id" },
+              { key: "systems", num: "PLATE II", capId: "systems-caption", objId: "systems-id" },
+              { key: "astro", num: "PLATE III", capId: "astro-caption", objId: "astro-id" }
+            ];
+            plates.forEach(function (p) {
+              var entry = manifest[p.key];
+              if (!entry) return;
+              var cap = document.getElementById(p.capId);
+              var obj = document.getElementById(p.objId);
+              if (cap) {
+                cap.textContent = [p.num, entry.artist, entry.title, entry.date]
+                  .filter(Boolean)
+                  .join(" · ")
+                  .toUpperCase();
+              }
+              if (obj && entry.object_id) {
+                obj.textContent = entry.object_id.toUpperCase();
+              }
+            });
+          })
+          .catch(function () {});
+      }
+
+      // Expose native runtime callbacks for instant theme & ledger synchronization.
+      window.__drieiceSetTheme = applyTheme;
+      window.__drieiceRefreshState = refreshState;
+
+      // Wire interactive UI controls.
+      var form = document.getElementById("command-form");
+      var input = document.getElementById("command-input");
+      if (form && input) {
+        form.addEventListener("submit", function (ev) {
+          ev.preventDefault();
+          var raw = input.value.trim();
+          if (!raw) return;
+          postNative({ action: "navigate", input: raw });
+        });
+      }
+
+      var btnTheme = document.getElementById("btn-theme");
+      if (btnTheme) {
+        btnTheme.addEventListener("click", function () {
+          if (!postNative({ action: "toggle_theme" })) {
+            var next = document.documentElement.dataset.theme === "obsidian" ? "parchment" : "obsidian";
+            applyTheme(next);
+          }
+        });
+      }
+
+      var btnSystem = document.getElementById("btn-system");
+      if (btnSystem) {
+        btnSystem.addEventListener("click", function () {
+          if (!postNative({ action: "open_system" })) {
+            window.location.href = "drieice://system";
+          }
+        });
+      }
+
+      var btnSuspendAll = document.getElementById("btn-suspend-inactive");
+      if (btnSuspendAll) {
+        btnSuspendAll.addEventListener("click", function () {
+          postNative({ action: "suspend_inactive" });
+        });
+      }
+
+      var actionShield = document.getElementById("action-shield");
+      if (actionShield) {
+        actionShield.addEventListener("click", function () {
+          postNative({ action: "toggle_shield" });
+        });
+      }
+
+      var actionPrivate = document.getElementById("action-private");
+      if (actionPrivate) {
+        actionPrivate.addEventListener("click", function () {
+          postNative({ action: "new_private_tab" });
+        });
+      }
+
+      var actionZen = document.getElementById("action-zen");
+      if (actionZen) {
+        actionZen.addEventListener("click", function () {
+          postNative({ action: "toggle_zen" });
+        });
+      }
+
+      var actionSystem = document.getElementById("action-system");
+      if (actionSystem) {
+        actionSystem.addEventListener("click", function () {
+          if (!postNative({ action: "open_system" })) {
+            window.location.href = "drieice://system";
+          }
+        });
+      }
+
+      // Quick slash-to-focus when not already typing in input.
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key === "/" && document.activeElement !== input && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+          ev.preventDefault();
+          if (input) input.focus();
+        }
+      });
+
+      loadManifest();
+      refreshState();
+    })();
+  </script>
+</body>
+</html>

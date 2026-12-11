@@ -82,12 +82,17 @@ pub fn resolve_input(input: &str, search_template: &str) -> String {
 
 /// Formats a URL for minimal omnibar display.
 ///
-/// - Returns `""` for empty input or `about:blank`.
+/// - Returns `""` for empty input, `about:blank`, or `drieice://newtab` (`/`).
+/// - Displays `drieice://system` and other non-HTTP(S) schemes as-is.
 /// - Strips `https://` / `http://`, optional leading `www.` (when subdomains exist),
 ///   and a trailing `/` on root URLs with no query or fragment.
 pub fn display_url(url: &str) -> String {
     let trimmed = url.trim();
-    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("about:blank") {
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("about:blank")
+        || trimmed.eq_ignore_ascii_case("drieice://newtab")
+        || trimmed.eq_ignore_ascii_case("drieice://newtab/")
+    {
         return String::new();
     }
 
@@ -264,6 +269,8 @@ mod tests {
         assert_eq!(resolve_input("https://example.com/a?b=1", DDG), "https://example.com/a?b=1");
         assert_eq!(resolve_input("http://example.com", DDG), "http://example.com/");
         assert_eq!(resolve_input("file:///Users/test/index.html", DDG), "file:///Users/test/index.html");
+        assert_eq!(resolve_input("drieice://newtab", DDG), "drieice://newtab");
+        assert_eq!(resolve_input("drieice://system", DDG), "drieice://system");
         assert_eq!(resolve_input("mailto:hello@example.com", DDG), "mailto:hello@example.com");
         assert_eq!(resolve_input("data:text/plain;base64,SGVsbG8=", DDG), "data:text/plain;base64,SGVsbG8=");
     }
@@ -326,6 +333,10 @@ mod tests {
     fn displays_minimal_urls() {
         assert_eq!(display_url(""), "");
         assert_eq!(display_url("about:blank"), "");
+        assert_eq!(display_url("drieice://newtab"), "");
+        assert_eq!(display_url("drieice://newtab/"), "");
+        assert_eq!(display_url("DRIEICE://NEWTAB/"), "");
+        assert_eq!(display_url("drieice://system"), "drieice://system");
         assert_eq!(display_url("https://www.example.com/"), "example.com");
         assert_eq!(display_url("https://example.com/"), "example.com");
         assert_eq!(display_url("https://www.com/"), "www.com");

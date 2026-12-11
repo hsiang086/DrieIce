@@ -9,47 +9,51 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBezelStyle, NSBox, NSBoxType,
-    NSButton, NSColor, NSControl, NSControlTextEditingDelegate, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSFocusRingType, NSFont, NSFontDescriptorSymbolicTraits,
-    NSFontWeightLight, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold,
-    NSLineBreakMode, NSTextAlignment, NSTextField, NSTextFieldDelegate, NSTextView,
-    NSTitlePosition, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
-    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
-    NSWindowTitleVisibility, NSTitlebarSeparatorStyle,
+    NSAppearanceCustomization, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType,
+    NSBox, NSBoxType, NSButton, NSColor, NSControl, NSControlTextEditingDelegate, NSEvent,
+    NSEventMask, NSEventModifierFlags, NSFocusRingType, NSLineBreakMode, NSTextAlignment,
+    NSTextField, NSTextFieldDelegate, NSTextView, NSTitlePosition, NSTitlebarSeparatorStyle,
+    NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{
     NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer,
 };
 use objc2_web_kit::WKContentRuleList;
+use serde::Serialize;
 
 use crate::core::blocker::compile_rules_json;
-use crate::core::config::{blocklist_path, BrowserConfig};
+use crate::core::config::{blocklist_path, Bookmark, BrowserConfig, ThemePreference};
 use crate::core::keymap::{Command, PALETTE_COMMANDS};
 use crate::core::omnibar::{display_url, resolve_input};
 use crate::core::tabs::{TabId, TabLifecycle, TabManager};
 use crate::platform::macos::blocker_bridge::load_or_compile_rules;
-use crate::platform::macos::memory::MemorySweeper;
+use crate::platform::macos::memory::{current_rss_bytes, MemorySweeper};
+use crate::platform::macos::scheme_handler::DrieIceSchemeHandler;
+use crate::platform::macos::theme::{
+    mono_medium, mono_regular, sans_medium, sans_regular, serif_display, serif_italic,
+    tracked_label, tracked_label_aligned, window_appearance, EditorialPalette,
+};
 use crate::platform::macos::webview::{WebViewEvent, WebViewHost};
 
-const TOP_BAR_HEIGHT: f64 = 38.0;
-const TAB_STRIP_HEIGHT: f64 = 28.0;
+const TOP_BAR_HEIGHT: f64 = 40.0;
+const TAB_STRIP_HEIGHT: f64 = 30.0;
 const TRAFFIC_LIGHT_INSET: f64 = 76.0;
 const PROGRESS_BAR_HEIGHT: f64 = 2.0;
 const SWEEP_INTERVAL_SECS: f64 = 15.0;
 const STATUS_TOAST_SECS: f64 = 2.8;
 
-const DEFAULT_WIN_WIDTH: f64 = 1200.0;
-const DEFAULT_WIN_HEIGHT: f64 = 800.0;
-const MIN_WIN_WIDTH: f64 = 640.0;
-const MIN_WIN_HEIGHT: f64 = 440.0;
+const DEFAULT_WIN_WIDTH: f64 = 1240.0;
+const DEFAULT_WIN_HEIGHT: f64 = 820.0;
+const MIN_WIN_WIDTH: f64 = 680.0;
+const MIN_WIN_HEIGHT: f64 = 460.0;
 
-const FIND_BAR_WIDTH: f64 = 304.0;
+const FIND_BAR_WIDTH: f64 = 344.0;
 const FIND_BAR_HEIGHT: f64 = 34.0;
 
-const SWITCHER_WIDTH: f64 = 540.0;
+const SWITCHER_WIDTH: f64 = 560.0;
+const SWITCHER_HEADER_HEIGHT: f64 = 34.0;
 const SWITCHER_INPUT_HEIGHT: f64 = 40.0;
-const SWITCHER_ROW_HEIGHT: f64 = 34.0;
+const SWITCHER_ROW_HEIGHT: f64 = 36.0;
 const SWITCHER_MAX_ROWS: usize = 8;
 
 const TAG_OMNIBAR: isize = 1;
@@ -66,6 +70,9 @@ const ZOOM_MIN: f64 = 0.5;
 const ZOOM_MAX: f64 = 3.0;
 const ZOOM_STEP: f64 = 0.1;
 
+const NEWTAB_URL: &str = "drieice://newtab";
+const SYSTEM_URL: &str = "drieice://system";
+
 enum LiveOrSuspendedTab {
     Live(Rc<RefCell<WebViewHost>>),
     Suspended {
@@ -77,6 +84,7 @@ enum LiveOrSuspendedTab {
 enum SwitcherItem {
     Tab {
         id: TabId,
+        index_label: String,
         title: String,
         subtitle: String,
         badge: String,
@@ -84,36 +92,79 @@ enum SwitcherItem {
     Action(Command),
 }
 
+#[derive(Serialize)]
+struct EditorialStatePayload {
+    theme: &'static str,
+    rss_mb: Option<f64>,
+    blocker_rule_count: usize,
+    blocker_cache_id: String,
+    max_warm_tabs: usize,
+    idle_suspend_secs: u64,
+    bookmarks: Vec<Bookmark>,
+    tabs: Vec<EditorialTabPayload>,
+}
+
+#[derive(Serialize)]
+struct EditorialTabPayload {
+    id: u64,
+    title: String,
+    url: String,
+    lifecycle: &'static str,
+    is_ephemeral: bool,
+    is_pinned: bool,
+    is_shield_enabled: bool,
+}
+
 struct UiHandles {
     window: Retained<NSWindow>,
     root_view: Retained<NSView>,
 
-    // Top chrome bar
+    // Top chrome bar (40px Swiss grid)
     top_bar: Retained<NSBox>,
+    div_left_1: Retained<NSBox>,
     back_btn: Retained<NSButton>,
+    div_left_2: Retained<NSBox>,
     forward_btn: Retained<NSButton>,
+    div_left_3: Retained<NSBox>,
+    brand_btn: Retained<NSButton>,
+    div_left_4: Retained<NSBox>,
     omnibar_box: Retained<NSBox>,
     omnibar: Retained<NSTextField>,
-    shield_btn: Retained<NSButton>,
     status_pill: Retained<NSBox>,
     status_label: Retained<NSTextField>,
+    div_right_1: Retained<NSBox>,
+    shield_btn: Retained<NSButton>,
+    div_right_2: Retained<NSBox>,
+    theme_btn: Retained<NSButton>,
     progress_bar: Retained<NSBox>,
     top_separator: Retained<NSBox>,
 
-    // Slim tab strip
+    // Editorial Index Tab Strip (30px)
     tab_strip: Retained<NSBox>,
     tab_strip_separator: Retained<NSBox>,
 
     // Web content host
     web_container: Retained<NSView>,
 
-    // Inline Find-in-Page overlay
+    // Inline Find-in-Page bar (0px opaque Swiss cell)
     find_bar: Retained<NSBox>,
+    find_prefix: Retained<NSTextField>,
     find_field: Retained<NSTextField>,
+    find_div_1: Retained<NSBox>,
+    find_prev_btn: Retained<NSButton>,
+    find_div_2: Retained<NSBox>,
+    find_next_btn: Retained<NSButton>,
+    find_div_3: Retained<NSBox>,
+    find_close_btn: Retained<NSButton>,
 
-    // Quick Switcher overlay
+    // Command & Tab Switcher (0px opaque Swiss editorial sheet, zero blur)
     switcher_container: Retained<NSBox>,
-    switcher_blur: Retained<NSVisualEffectView>,
+    switcher_header: Retained<NSBox>,
+    switcher_title: Retained<NSTextField>,
+    switcher_esc: Retained<NSTextField>,
+    switcher_header_rule: Retained<NSBox>,
+    switcher_input_box: Retained<NSBox>,
+    switcher_prompt: Retained<NSTextField>,
     switcher_field: Retained<NSTextField>,
     switcher_divider: Retained<NSBox>,
     switcher_list: Retained<NSView>,
@@ -124,6 +175,8 @@ struct BrowserState {
     tab_manager: TabManager,
     tabs: HashMap<TabId, LiveOrSuspendedTab>,
     rule_list: Option<Retained<WKContentRuleList>>,
+    blocker_rule_count: usize,
+    blocker_cache_id: String,
     sweeper: Option<MemorySweeper>,
     key_monitor: Option<Retained<AnyObject>>,
     status_timer: Option<Retained<NSTimer>>,
@@ -178,6 +231,22 @@ define_class!(
     }
 
     unsafe impl NSControlTextEditingDelegate for WindowDelegateHandler {
+        #[unsafe(method(controlTextDidBeginEditing:))]
+        fn control_text_did_begin_editing(&self, notification: &NSNotification) {
+            let Some(ctrl) = self.ivars().controller.upgrade() else {
+                return;
+            };
+            let Some(obj) = notification.object() else {
+                return;
+            };
+            let Some(control) = obj.downcast_ref::<NSControl>() else {
+                return;
+            };
+            if control.tag() == TAG_OMNIBAR {
+                ctrl.on_omnibar_begin_editing();
+            }
+        }
+
         #[unsafe(method(controlTextDidChange:))]
         fn control_text_did_change(&self, notification: &NSNotification) {
             let Some(ctrl) = self.ivars().controller.upgrade() else {
@@ -244,10 +313,24 @@ define_class!(
             }
         }
 
+        #[unsafe(method(onHome:))]
+        fn on_home(&self, _sender: Option<&AnyObject>) {
+            if let Some(ctrl) = self.ivars().controller.upgrade() {
+                ctrl.navigate_active_tab(NEWTAB_URL);
+            }
+        }
+
         #[unsafe(method(onShield:))]
         fn on_shield(&self, _sender: Option<&AnyObject>) {
             if let Some(ctrl) = self.ivars().controller.upgrade() {
                 ctrl.handle_command(Command::ToggleShield);
+            }
+        }
+
+        #[unsafe(method(onToggleTheme:))]
+        fn on_toggle_theme(&self, _sender: Option<&AnyObject>) {
+            if let Some(ctrl) = self.ivars().controller.upgrade() {
+                ctrl.handle_command(Command::ToggleTheme);
             }
         }
 
@@ -329,11 +412,13 @@ impl WindowDelegateHandler {
     }
 }
 
-/// Owns the native AppKit browser window, minimal chrome, tab strip, overlays, and tab lifecycle.
+/// Owns the native AppKit browser window, Cyber-Classical Editorial chrome, tab strip, overlays,
+/// `drieice://` scheme handler, and tab lifecycle.
 pub struct BrowserWindowController {
     mtm: MainThreadMarker,
     ui: UiHandles,
     delegate: Retained<WindowDelegateHandler>,
+    scheme_handler: Retained<DrieIceSchemeHandler>,
     state: RefCell<BrowserState>,
 }
 
@@ -341,14 +426,25 @@ impl BrowserWindowController {
     pub fn new(mtm: MainThreadMarker, config: BrowserConfig) -> Rc<Self> {
         let controller = Rc::new_cyclic(|weak: &Weak<BrowserWindowController>| {
             let delegate = WindowDelegateHandler::new(mtm, weak.clone());
-            let ui = build_ui(mtm, &delegate);
+            let ui = build_ui(mtm, &delegate, config.theme);
             let tab_manager = TabManager::from_config(&config);
+
+            let state_weak = weak.clone();
+            let state_provider: Rc<dyn Fn() -> String> = Rc::new(move || {
+                state_weak
+                    .upgrade()
+                    .map(|ctrl| ctrl.build_state_json())
+                    .unwrap_or_else(|| "{}".to_string())
+            });
+            let scheme_handler = DrieIceSchemeHandler::new(mtm, state_provider);
 
             let state = BrowserState {
                 config,
                 tab_manager,
                 tabs: HashMap::new(),
                 rule_list: None,
+                blocker_rule_count: 0,
+                blocker_cache_id: String::new(),
                 sweeper: None,
                 key_monitor: None,
                 status_timer: None,
@@ -373,6 +469,7 @@ impl BrowserWindowController {
                 mtm,
                 ui,
                 delegate,
+                scheme_handler,
                 state: RefCell::new(state),
             }
         });
@@ -380,8 +477,9 @@ impl BrowserWindowController {
         controller.install_key_monitor();
         controller.start_memory_sweeper();
         controller.start_content_blocker();
+        controller.apply_theme();
 
-        // Open initial tab with configured homepage (or about:blank).
+        // Open initial tab with configured homepage (default: drieice://newtab).
         let (homepage, ephemeral) = {
             let st = controller.state.borrow();
             (st.config.homepage.clone(), st.config.ephemeral_by_default)
@@ -568,7 +666,7 @@ impl BrowserWindowController {
                     let cur = host.borrow().page_zoom();
                     let next = (cur + ZOOM_STEP).min(ZOOM_MAX);
                     host.borrow().set_page_zoom(next);
-                    self.show_status_toast(format!("Zoom {}%", (next * 100.0).round() as i32));
+                    self.show_status_toast(format!("ZOOM {}%", (next * 100.0).round() as i32));
                 }
             }
             Command::ZoomOut => {
@@ -576,13 +674,13 @@ impl BrowserWindowController {
                     let cur = host.borrow().page_zoom();
                     let next = (cur - ZOOM_STEP).max(ZOOM_MIN);
                     host.borrow().set_page_zoom(next);
-                    self.show_status_toast(format!("Zoom {}%", (next * 100.0).round() as i32));
+                    self.show_status_toast(format!("ZOOM {}%", (next * 100.0).round() as i32));
                 }
             }
             Command::ZoomReset => {
                 if let Some(host) = self.active_live_host() {
                     host.borrow().set_page_zoom(1.0);
-                    self.show_status_toast("Zoom 100%".to_string());
+                    self.show_status_toast("ZOOM 100%".to_string());
                 }
             }
             Command::SuspendInactiveTabs => {
@@ -599,17 +697,354 @@ impl BrowserWindowController {
                     let next = !host.borrow().developer_extras();
                     host.borrow().set_developer_extras(next);
                     let msg = if next {
-                        "Inspector Enabled"
+                        "INSPECTOR ON"
                     } else {
-                        "Inspector Disabled"
+                        "INSPECTOR OFF"
                     };
                     self.show_status_toast(msg.to_string());
+                }
+            }
+            Command::ToggleTheme => {
+                let (next_theme, cfg_to_save) = {
+                    let mut st = self.state.borrow_mut();
+                    st.config.theme = st.config.theme.toggled();
+                    (st.config.theme, st.config.clone())
+                };
+                let _ = cfg_to_save.save();
+                self.apply_theme();
+                self.push_theme_to_internal_pages(next_theme);
+                self.show_status_toast(match next_theme {
+                    ThemePreference::Parchment => "PARCHMENT".to_string(),
+                    ThemePreference::Obsidian => "OBSIDIAN".to_string(),
+                });
+            }
+            Command::OpenSystemLedger => {
+                self.dismiss_switcher(false);
+                let existing = {
+                    let st = self.state.borrow();
+                    st.tab_manager
+                        .tabs()
+                        .iter()
+                        .find(|t| is_system_url(&t.url))
+                        .map(|t| t.id)
+                };
+                if let Some(id) = existing {
+                    self.activate_tab(id);
+                } else {
+                    let ephemeral = self.state.borrow().config.ephemeral_by_default;
+                    self.open_tab(SYSTEM_URL, ephemeral, true);
                 }
             }
             Command::Escape => {
                 self.handle_escape();
             }
         }
+    }
+
+    fn build_state_json(&self) -> String {
+        let st = self.state.borrow();
+        let rss_mb = current_rss_bytes().map(|bytes| {
+            let mb = bytes as f64 / (1024.0 * 1024.0);
+            (mb * 10.0).round() / 10.0
+        });
+        let tabs = st
+            .tab_manager
+            .tabs()
+            .iter()
+            .map(|t| EditorialTabPayload {
+                id: t.id.0,
+                title: t.title.clone(),
+                url: t.url.clone(),
+                lifecycle: match t.lifecycle {
+                    TabLifecycle::Active => "active",
+                    TabLifecycle::Warm => "warm",
+                    TabLifecycle::Suspended => "suspended",
+                },
+                is_ephemeral: t.is_ephemeral,
+                is_pinned: t.is_pinned,
+                is_shield_enabled: t.is_shield_enabled,
+            })
+            .collect();
+
+        let payload = EditorialStatePayload {
+            theme: st.config.theme.as_str(),
+            rss_mb,
+            blocker_rule_count: st.blocker_rule_count,
+            blocker_cache_id: st.blocker_cache_id.clone(),
+            max_warm_tabs: st.config.max_warm_tabs,
+            idle_suspend_secs: st.config.idle_suspend_secs,
+            bookmarks: st.config.bookmarks.clone(),
+            tabs,
+        };
+        serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    fn push_theme_to_internal_pages(&self, theme: ThemePreference) {
+        let script = format!(
+            "window.__drieiceSetTheme && window.__drieiceSetTheme(\"{}\");",
+            theme.as_str()
+        );
+        self.eval_js_on_internal_tabs(&script);
+    }
+
+    fn notify_internal_pages_state_changed(&self) {
+        self.eval_js_on_internal_tabs(
+            "window.__drieiceRefreshState && window.__drieiceRefreshState();",
+        );
+    }
+
+    fn eval_js_on_internal_tabs(&self, script: &str) {
+        let internal_hosts: Vec<Rc<RefCell<WebViewHost>>> = {
+            let st = self.state.borrow();
+            if st.is_torn_down {
+                return;
+            }
+            st.tab_manager
+                .tabs()
+                .iter()
+                .filter(|t| is_internal_url(&t.url))
+                .filter_map(|t| match st.tabs.get(&t.id) {
+                    Some(LiveOrSuspendedTab::Live(h)) => Some(h.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        for host in internal_hosts {
+            host.borrow().evaluate_js(script);
+        }
+    }
+
+    fn apply_theme(&self) {
+        let (theme, omnibar_editing, can_back, can_fwd, shield_enabled) = {
+            let st = self.state.borrow();
+            let shield = st
+                .tab_manager
+                .active_tab()
+                .map(|t| t.is_shield_enabled)
+                .unwrap_or(st.config.blocker_enabled);
+            (
+                st.config.theme,
+                st.omnibar_editing,
+                st.current_can_go_back,
+                st.current_can_go_forward,
+                shield,
+            )
+        };
+        let p = EditorialPalette::for_theme(theme);
+
+        // Window appearance & chrome backdrop
+        self.ui.window.setAppearance(window_appearance(theme).as_deref());
+        self.ui.window.setBackgroundColor(Some(&p.bg_base));
+
+        // Top chrome bar & Swiss grid hairlines
+        self.ui.top_bar.setFillColor(&p.bg_base);
+        self.ui.top_separator.setFillColor(&p.rule_strong);
+        self.ui.progress_bar.setFillColor(&p.accent_cobalt);
+
+        for div in [
+            &self.ui.div_left_1,
+            &self.ui.div_left_2,
+            &self.ui.div_left_3,
+            &self.ui.div_left_4,
+            &self.ui.div_right_1,
+            &self.ui.div_right_2,
+        ] {
+            div.setFillColor(&p.rule_hairline);
+        }
+
+        // Nav arrows & Didone DRIEICE stamp
+        let nav_font = mono_medium(13.0);
+        let back_color = if can_back { &p.ink_primary } else { &p.ink_muted };
+        let fwd_color = if can_fwd { &p.ink_primary } else { &p.ink_muted };
+        self.ui.back_btn.setAttributedTitle(&tracked_label_aligned(
+            "←",
+            &nav_font,
+            back_color,
+            0.0,
+            NSTextAlignment::Center,
+            NSLineBreakMode::ByClipping,
+        ));
+        self.ui
+            .forward_btn
+            .setAttributedTitle(&tracked_label_aligned(
+                "→",
+                &nav_font,
+                fwd_color,
+                0.0,
+                NSTextAlignment::Center,
+                NSLineBreakMode::ByClipping,
+            ));
+
+        let brand_font = serif_display(14.0);
+        self.ui.brand_btn.setAttributedTitle(&tracked_label_aligned(
+            "DRIEICE",
+            &brand_font,
+            &p.ink_primary,
+            2.0,
+            NSTextAlignment::Center,
+            NSLineBreakMode::ByClipping,
+        ));
+
+        // Omnibar cell
+        self.ui.omnibar_box.setFillColor(&p.bg_paper);
+        self.apply_omnibar_border(&p, omnibar_editing);
+        self.ui.omnibar.setTextColor(Some(&p.ink_primary));
+        self.ui
+            .omnibar
+            .setPlaceholderAttributedString(Some(&tracked_label(
+                "ENTER URL OR QUERY — ⌘L",
+                &mono_regular(11.0),
+                &p.ink_muted,
+                1.0,
+            )));
+
+        // Status cell
+        self.ui.status_pill.setFillColor(&p.bg_recessed);
+        self.ui.status_pill.setBorderColor(&p.rule_hairline);
+        self.ui.status_label.setTextColor(Some(&p.ink_muted));
+
+        // Shield cell
+        self.apply_shield_button_style(&p, shield_enabled);
+
+        // Theme toggle cell ([☾] in Parchment, [☀] in Obsidian)
+        let theme_glyph = match theme {
+            ThemePreference::Parchment => "[☾]",
+            ThemePreference::Obsidian => "[☀]",
+        };
+        self.ui.theme_btn.setAttributedTitle(&tracked_label_aligned(
+            theme_glyph,
+            &mono_medium(11.5),
+            &p.ink_primary,
+            0.5,
+            NSTextAlignment::Center,
+            NSLineBreakMode::ByClipping,
+        ));
+
+        // Tab strip
+        self.ui.tab_strip.setFillColor(&p.bg_base);
+        self.ui.tab_strip_separator.setFillColor(&p.rule_strong);
+
+        // Inline Find Bar
+        self.ui.find_bar.setFillColor(&p.bg_base);
+        self.ui.find_bar.setBorderColor(&p.rule_strong);
+        self.ui
+            .find_prefix
+            .setAttributedStringValue(&tracked_label(
+                "FIND /",
+                &mono_medium(10.5),
+                &p.accent_cobalt,
+                1.0,
+            ));
+        self.ui.find_field.setTextColor(Some(&p.ink_primary));
+        self.ui
+            .find_field
+            .setPlaceholderAttributedString(Some(&tracked_label(
+                "SEARCH PAGE...",
+                &mono_regular(11.0),
+                &p.ink_muted,
+                0.8,
+            )));
+        for div in [&self.ui.find_div_1, &self.ui.find_div_2, &self.ui.find_div_3] {
+            div.setFillColor(&p.rule_hairline);
+        }
+        let find_btn_font = mono_medium(12.0);
+        self.ui
+            .find_prev_btn
+            .setAttributedTitle(&tracked_label_aligned(
+                "←",
+                &find_btn_font,
+                &p.ink_primary,
+                0.0,
+                NSTextAlignment::Center,
+                NSLineBreakMode::ByClipping,
+            ));
+        self.ui
+            .find_next_btn
+            .setAttributedTitle(&tracked_label_aligned(
+                "→",
+                &find_btn_font,
+                &p.ink_primary,
+                0.0,
+                NSTextAlignment::Center,
+                NSLineBreakMode::ByClipping,
+            ));
+        self.ui
+            .find_close_btn
+            .setAttributedTitle(&tracked_label_aligned(
+                "×",
+                &find_btn_font,
+                &p.ink_muted,
+                0.0,
+                NSTextAlignment::Center,
+                NSLineBreakMode::ByClipping,
+            ));
+
+        // Quick Switcher (opaque 0px Swiss sheet)
+        self.ui.switcher_container.setFillColor(&p.bg_base);
+        self.ui.switcher_container.setBorderColor(&p.rule_strong);
+        self.ui.switcher_header.setFillColor(&p.bg_recessed);
+        self.ui.switcher_header_rule.setFillColor(&p.rule_hairline);
+        self.ui
+            .switcher_title
+            .setAttributedStringValue(&tracked_label(
+                "Index & Commands",
+                &serif_display(16.0),
+                &p.ink_primary,
+                -0.2,
+            ));
+        self.ui
+            .switcher_esc
+            .setAttributedStringValue(&tracked_label_aligned(
+                "ESC",
+                &mono_medium(10.0),
+                &p.ink_muted,
+                1.2,
+                NSTextAlignment::Right,
+                NSLineBreakMode::ByClipping,
+            ));
+        self.ui.switcher_input_box.setFillColor(&p.bg_paper);
+        self.ui.switcher_prompt.setTextColor(Some(&p.accent_cobalt));
+        self.ui.switcher_field.setTextColor(Some(&p.ink_primary));
+        self.ui
+            .switcher_field
+            .setPlaceholderAttributedString(Some(&tracked_label(
+                "FILTER TABS OR COMMANDS...",
+                &mono_regular(11.5),
+                &p.ink_muted,
+                1.0,
+            )));
+        self.ui.switcher_divider.setFillColor(&p.rule_strong);
+
+        self.rebuild_tab_strip();
+        self.rebuild_switcher_rows();
+        self.update_status_pill();
+    }
+
+    fn apply_omnibar_border(&self, p: &EditorialPalette, focused: bool) {
+        if focused {
+            self.ui.omnibar_box.setBorderWidth(1.5);
+            self.ui.omnibar_box.setBorderColor(&p.accent_cobalt);
+        } else {
+            self.ui.omnibar_box.setBorderWidth(1.0);
+            self.ui.omnibar_box.setBorderColor(&p.rule_hairline);
+        }
+    }
+
+    fn apply_shield_button_style(&self, p: &EditorialPalette, enabled: bool) {
+        let (label, color) = if enabled {
+            ("[SHIELD: ON]", &p.accent_cobalt)
+        } else {
+            ("[SHIELD: OFF]", &p.ink_muted)
+        };
+        self.ui.shield_btn.setAttributedTitle(&tracked_label_aligned(
+            label,
+            &mono_medium(10.5),
+            color,
+            0.8,
+            NSTextAlignment::Center,
+            NSLineBreakMode::ByClipping,
+        ));
     }
 
     fn install_key_monitor(self: &Rc<Self>) {
@@ -686,6 +1121,12 @@ impl BrowserWindowController {
         let path_opt = custom_path.exists().then_some(custom_path.as_path());
         let bundle = compile_rules_json(path_opt);
 
+        {
+            let mut st = self.state.borrow_mut();
+            st.blocker_rule_count = bundle.rule_count;
+            st.blocker_cache_id = bundle.identifier.clone();
+        }
+
         let weak = Rc::downgrade(self);
         load_or_compile_rules(self.mtm, bundle, move |result| {
             let Some(ctrl) = weak.upgrade() else {
@@ -718,6 +1159,7 @@ impl BrowserWindowController {
         for host in hosts_to_attach {
             host.borrow().set_content_rule_list(Some(&rule_list));
         }
+        self.notify_internal_pages_state_changed();
     }
 
     fn create_live_webview(
@@ -738,6 +1180,7 @@ impl BrowserWindowController {
             tab_id,
             ephemeral,
             rule_list.as_deref(),
+            Some(&self.scheme_handler),
             move |id, event| {
                 if let Some(ctrl) = weak.upgrade() {
                     ctrl.handle_webview_event(id, event);
@@ -754,6 +1197,20 @@ impl BrowserWindowController {
         self.ui.web_container.addSubview(web_view);
 
         Rc::new(RefCell::new(host))
+    }
+
+    fn navigate_active_tab(self: &Rc<Self>, url: &str) {
+        let active_id = self.state.borrow().tab_manager.active_id();
+        if let (Some(id), Some(host)) = (active_id, self.active_live_host()) {
+            self.state
+                .borrow_mut()
+                .tab_manager
+                .update_metadata(id, None, Some(url.to_string()));
+            host.borrow().load_url(url);
+            self.sync_omnibar_text();
+            self.rebuild_tab_strip();
+            self.focus_active_webview();
+        }
     }
 
     fn open_tab(self: &Rc<Self>, url: &str, is_ephemeral: bool, activate: bool) -> TabId {
@@ -797,6 +1254,7 @@ impl BrowserWindowController {
         self.layout_views();
         self.rebuild_tab_strip();
         self.sync_chrome_for_active_tab();
+        self.notify_internal_pages_state_changed();
 
         if is_now_active {
             self.focus_active_webview();
@@ -834,6 +1292,7 @@ impl BrowserWindowController {
         self.layout_views();
         self.rebuild_tab_strip();
         self.sync_chrome_for_active_tab();
+        self.notify_internal_pages_state_changed();
         self.focus_active_webview();
     }
 
@@ -905,6 +1364,7 @@ impl BrowserWindowController {
         self.layout_views();
         self.rebuild_tab_strip();
         self.sync_chrome_for_active_tab();
+        self.notify_internal_pages_state_changed();
         self.focus_active_webview();
     }
 
@@ -945,6 +1405,7 @@ impl BrowserWindowController {
         self.layout_views();
         self.rebuild_tab_strip();
         self.sync_chrome_for_active_tab();
+        self.notify_internal_pages_state_changed();
         self.focus_active_webview();
     }
 
@@ -953,6 +1414,9 @@ impl BrowserWindowController {
         for &id in ids {
             let live_host = {
                 let mut st = self.state.borrow_mut();
+                if st.tab_manager.active_id() == Some(id) {
+                    continue;
+                }
                 match st.tabs.remove(&id) {
                     Some(LiveOrSuspendedTab::Live(host)) => Some(host),
                     Some(other) => {
@@ -993,6 +1457,7 @@ impl BrowserWindowController {
         if suspended > 0 {
             self.rebuild_tab_strip();
             self.update_status_pill();
+            self.notify_internal_pages_state_changed();
         }
     }
 
@@ -1000,16 +1465,17 @@ impl BrowserWindowController {
         let ids = self.state.borrow_mut().tab_manager.suspend_all_inactive();
         let count = self.suspend_tab_ids(&ids);
         self.rebuild_tab_strip();
+        self.notify_internal_pages_state_changed();
         let msg = match count {
-            0 => "No inactive tabs".to_string(),
-            1 => "Suspended 1 tab".to_string(),
-            n => format!("Suspended {n} tabs"),
+            0 => "NO INACTIVE TABS".to_string(),
+            1 => "SUSPENDED 1 TAB".to_string(),
+            n => format!("SUSPENDED {n} TABS"),
         };
         self.show_status_toast(msg);
     }
 
     fn toggle_shield_for_active_tab(self: &Rc<Self>) {
-        let Some((active_id, enabled, rule_list, host)) = ({
+        let Some((enabled, rule_list, host)) = ({
             let mut st = self.state.borrow_mut();
             let active_id = st.tab_manager.active_id();
             active_id.and_then(|id| {
@@ -1019,13 +1485,12 @@ impl BrowserWindowController {
                     Some(LiveOrSuspendedTab::Live(h)) => Some(h.clone()),
                     _ => None,
                 };
-                Some((id, enabled, rules, host))
+                Some((enabled, rules, host))
             })
         }) else {
             return;
         };
 
-        let _ = active_id;
         if let Some(host) = host {
             host.borrow()
                 .set_content_rule_list(if enabled { rule_list.as_deref() } else { None });
@@ -1033,10 +1498,11 @@ impl BrowserWindowController {
         }
 
         self.sync_chrome_for_active_tab();
+        self.notify_internal_pages_state_changed();
         self.show_status_toast(if enabled {
-            "Shield On".to_string()
+            "SHIELD ON".to_string()
         } else {
-            "Shield Paused".to_string()
+            "SHIELD PAUSED".to_string()
         });
     }
 
@@ -1111,18 +1577,17 @@ impl BrowserWindowController {
                 can_go_back,
                 can_go_forward,
             } => {
-                let is_active = {
+                let (is_active, theme) = {
                     let mut st = self.state.borrow_mut();
                     let active = st.tab_manager.active_id() == Some(tab_id);
                     if active {
                         st.current_can_go_back = can_go_back;
                         st.current_can_go_forward = can_go_forward;
                     }
-                    active
+                    (active, st.config.theme)
                 };
                 if is_active {
-                    self.ui.back_btn.setEnabled(can_go_back);
-                    self.ui.forward_btn.setEnabled(can_go_forward);
+                    self.update_nav_buttons(theme, can_go_back, can_go_forward);
                 }
             }
             WebViewEvent::OpenInNewTab { url, background } => {
@@ -1145,11 +1610,86 @@ impl BrowserWindowController {
                     .unwrap_or(false);
                 self.open_tab(&url, ephemeral, true);
             }
+            WebViewEvent::InternalAction(payload) => {
+                self.handle_internal_action(&payload);
+            }
         }
     }
 
+    fn handle_internal_action(self: &Rc<Self>, payload: &str) {
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(payload) else {
+            return;
+        };
+        let Some(action) = val.get("action").and_then(|v| v.as_str()) else {
+            return;
+        };
+
+        match action {
+            "navigate" => {
+                if let Some(input) = val.get("input").and_then(|v| v.as_str()) {
+                    let template = self.state.borrow().config.search_engine_template.clone();
+                    let resolved = resolve_input(input, &template);
+                    self.navigate_active_tab(&resolved);
+                }
+            }
+            "switch_tab" => {
+                if let Some(id) = val.get("id").and_then(|v| v.as_u64()) {
+                    self.activate_tab(TabId(id));
+                }
+            }
+            "close_tab" => {
+                if let Some(id) = val.get("id").and_then(|v| v.as_u64()) {
+                    self.close_tab(TabId(id));
+                }
+            }
+            "suspend_tab" => {
+                if let Some(id) = val.get("id").and_then(|v| v.as_u64()) {
+                    let count = self.suspend_tab_ids(&[TabId(id)]);
+                    if count > 0 {
+                        self.rebuild_tab_strip();
+                        self.update_status_pill();
+                        self.notify_internal_pages_state_changed();
+                        self.show_status_toast("SUSPENDED 1 TAB".to_string());
+                    }
+                }
+            }
+            "suspend_inactive" => self.handle_command(Command::SuspendInactiveTabs),
+            "toggle_theme" => self.handle_command(Command::ToggleTheme),
+            "toggle_shield" => self.handle_command(Command::ToggleShield),
+            "toggle_zen" => self.handle_command(Command::ToggleChrome),
+            "new_private_tab" => self.handle_command(Command::NewPrivateTab),
+            "open_system" => self.handle_command(Command::OpenSystemLedger),
+            _ => {}
+        }
+    }
+
+    fn update_nav_buttons(&self, theme: ThemePreference, can_back: bool, can_fwd: bool) {
+        let p = EditorialPalette::for_theme(theme);
+        let nav_font = mono_medium(13.0);
+        self.ui.back_btn.setEnabled(can_back);
+        self.ui.forward_btn.setEnabled(can_fwd);
+        self.ui.back_btn.setAttributedTitle(&tracked_label_aligned(
+            "←",
+            &nav_font,
+            if can_back { &p.ink_primary } else { &p.ink_muted },
+            0.0,
+            NSTextAlignment::Center,
+            NSLineBreakMode::ByClipping,
+        ));
+        self.ui
+            .forward_btn
+            .setAttributedTitle(&tracked_label_aligned(
+                "→",
+                &nav_font,
+                if can_fwd { &p.ink_primary } else { &p.ink_muted },
+                0.0,
+                NSTextAlignment::Center,
+                NSLineBreakMode::ByClipping,
+            ));
+    }
+
     fn focus_omnibar(&self) {
-        let (full_url, needs_layout) = {
+        let (full_url, needs_layout, theme) = {
             let mut st = self.state.borrow_mut();
             let mut needs_layout = false;
             if st.zen_mode && !st.zen_omnibar_temp {
@@ -1161,19 +1701,22 @@ impl BrowserWindowController {
                 .tab_manager
                 .active_tab()
                 .map(|t| {
-                    if t.url.eq_ignore_ascii_case("about:blank") {
+                    if t.url.eq_ignore_ascii_case("about:blank") || is_newtab_url(&t.url) {
                         String::new()
                     } else {
                         t.url.clone()
                     }
                 })
                 .unwrap_or_default();
-            (url, needs_layout)
+            (url, needs_layout, st.config.theme)
         };
 
         if needs_layout {
             self.layout_views();
         }
+
+        let p = EditorialPalette::for_theme(theme);
+        self.apply_omnibar_border(&p, true);
 
         self.ui
             .omnibar
@@ -1184,18 +1727,31 @@ impl BrowserWindowController {
         }
     }
 
+    fn on_omnibar_begin_editing(&self) {
+        let theme = {
+            let mut st = self.state.borrow_mut();
+            st.omnibar_editing = true;
+            st.config.theme
+        };
+        let p = EditorialPalette::for_theme(theme);
+        self.apply_omnibar_border(&p, true);
+    }
+
     fn on_omnibar_end_editing(&self) {
-        let needs_layout = {
+        let (needs_layout, theme) = {
             let mut st = self.state.borrow_mut();
             st.omnibar_editing = false;
-            if st.zen_mode && st.zen_omnibar_temp {
+            let collapse = if st.zen_mode && st.zen_omnibar_temp {
                 st.zen_omnibar_temp = false;
                 true
             } else {
                 false
-            }
+            };
+            (collapse, st.config.theme)
         };
 
+        let p = EditorialPalette::for_theme(theme);
+        self.apply_omnibar_border(&p, false);
         self.sync_omnibar_text();
         if needs_layout {
             self.layout_views();
@@ -1207,10 +1763,10 @@ impl BrowserWindowController {
             TAG_OMNIBAR => {
                 if cmd == sel!(insertNewline:) {
                     let raw = self.ui.omnibar.stringValue().to_string();
-                    let (resolved, active_id) = {
+                    let (resolved, active_id, theme) = {
                         let st = self.state.borrow();
                         let resolved = resolve_input(&raw, &st.config.search_engine_template);
-                        (resolved, st.tab_manager.active_id())
+                        (resolved, st.tab_manager.active_id(), st.config.theme)
                     };
                     if let (Some(id), Some(host)) = (active_id, self.active_live_host()) {
                         self.state.borrow_mut().tab_manager.update_metadata(
@@ -1227,19 +1783,24 @@ impl BrowserWindowController {
                             st.zen_omnibar_temp = false;
                         }
                     }
+                    let p = EditorialPalette::for_theme(theme);
+                    self.apply_omnibar_border(&p, false);
                     self.layout_views();
                     self.sync_omnibar_text();
                     self.focus_active_webview();
                     return true;
                 }
                 if cmd == sel!(cancelOperation:) {
-                    {
+                    let theme = {
                         let mut st = self.state.borrow_mut();
                         st.omnibar_editing = false;
                         if st.zen_mode {
                             st.zen_omnibar_temp = false;
                         }
-                    }
+                        st.config.theme
+                    };
+                    let p = EditorialPalette::for_theme(theme);
+                    self.apply_omnibar_border(&p, false);
                     self.layout_views();
                     self.sync_omnibar_text();
                     self.focus_active_webview();
@@ -1373,7 +1934,7 @@ impl BrowserWindowController {
 
         {
             let st = self.state.borrow();
-            for tab in st.tab_manager.tabs() {
+            for (idx, tab) in st.tab_manager.tabs().iter().enumerate() {
                 let subtitle = display_url(&tab.url);
                 let matches = q.is_empty()
                     || tab.title.to_lowercase().contains(&q)
@@ -1382,15 +1943,16 @@ impl BrowserWindowController {
                 if matches {
                     let mut badges = Vec::new();
                     if tab.is_ephemeral {
-                        badges.push("Private");
+                        badges.push("PRIV");
                     }
                     if tab.lifecycle == TabLifecycle::Suspended {
-                        badges.push("Suspended");
+                        badges.push("ZZZ");
                     } else if tab.lifecycle == TabLifecycle::Active {
-                        badges.push("Active");
+                        badges.push("ACTIVE");
                     }
                     items.push(SwitcherItem::Tab {
                         id: tab.id,
+                        index_label: format!("{:02}", idx + 1),
                         title: tab.title.clone(),
                         subtitle,
                         badge: badges.join(" · "),
@@ -1401,9 +1963,7 @@ impl BrowserWindowController {
 
         for &cmd in PALETTE_COMMANDS {
             let label = cmd.label();
-            let hint = cmd.shortcut_hint();
             if q.is_empty() || label.to_lowercase().contains(&q) {
-                let _ = hint;
                 items.push(SwitcherItem::Action(cmd));
             }
         }
@@ -1446,35 +2006,49 @@ impl BrowserWindowController {
     }
 
     fn rebuild_switcher_rows(&self) {
-        let (items, selected, old_views) = {
+        let (items, selected, old_views, theme) = {
             let mut st = self.state.borrow_mut();
             let old = std::mem::take(&mut st.switcher_row_subviews);
-            (st.switcher_items.clone(), st.switcher_selected, old)
+            (
+                st.switcher_items.clone(),
+                st.switcher_selected,
+                old,
+                st.config.theme,
+            )
         };
 
         for v in old_views {
             v.removeFromSuperview();
         }
 
+        let p = EditorialPalette::for_theme(theme);
         let row_count = items.len();
         let list_h = (row_count as f64) * SWITCHER_ROW_HEIGHT;
-        let list_w = SWITCHER_WIDTH - 16.0;
+        let list_w = self.ui.switcher_list.bounds().size.width.max(SWITCHER_WIDTH);
         let mut new_views = Vec::with_capacity(row_count);
 
+        let title_font = sans_regular(12.5);
+        let title_selected_font = sans_medium(12.5);
+        let meta_font = mono_medium(10.5);
+
         for (idx, item) in items.iter().enumerate() {
+            let is_selected = idx == selected;
             let y = list_h - ((idx + 1) as f64) * SWITCHER_ROW_HEIGHT;
-            let row_frame = NSRect::new(NSPoint::new(8.0, y), NSSize::new(list_w, SWITCHER_ROW_HEIGHT - 2.0));
+            let row_frame = NSRect::new(
+                NSPoint::new(0.0, y),
+                NSSize::new(list_w, SWITCHER_ROW_HEIGHT),
+            );
             let row_box = make_custom_box(self.mtm, row_frame);
-            row_box.setCornerRadius(6.0);
             row_box.setBorderWidth(0.0);
-            if idx == selected {
-                row_box.setFillColor(&NSColor::controlAccentColor().colorWithAlphaComponent(0.22));
+            if is_selected {
+                row_box.setFillColor(&p.accent_cobalt);
             } else {
-                row_box.setFillColor(&NSColor::clearColor());
+                row_box.setFillColor(&p.bg_base);
             }
 
-            let (primary, right_text) = match item {
+            let (prefix, primary, right_text) = match item {
                 SwitcherItem::Tab {
+                    index_label,
                     title,
                     subtitle,
                     badge,
@@ -1483,40 +2057,84 @@ impl BrowserWindowController {
                     let left = if subtitle.is_empty() || title == subtitle {
                         title.clone()
                     } else {
-                        format!("{title}  —  {subtitle}")
+                        format!("{title}  /  {subtitle}")
                     };
-                    (left, badge.clone())
+                    (index_label.clone(), left, badge.clone())
                 }
-                SwitcherItem::Action(cmd) => {
-                    (cmd.label().to_string(), cmd.shortcut_hint().to_string())
-                }
+                SwitcherItem::Action(cmd) => (
+                    "CMD".to_string(),
+                    cmd.label().to_string(),
+                    cmd.shortcut_hint().to_string(),
+                ),
             };
 
-            let title_lbl = make_label(
+            let prefix_color = if is_selected {
+                &p.accent_fg
+            } else {
+                &p.accent_cobalt
+            };
+            let primary_color = if is_selected {
+                &p.accent_fg
+            } else {
+                &p.ink_primary
+            };
+            let right_color = if is_selected {
+                &p.accent_fg
+            } else {
+                &p.ink_muted
+            };
+
+            let prefix_lbl = make_attributed_label(
                 self.mtm,
-                &primary,
-                NSRect::new(NSPoint::new(10.0, 7.0), NSSize::new(list_w - 110.0, 18.0)),
-                13.0,
-                if idx == selected {
-                    unsafe { NSFontWeightMedium }
-                } else {
-                    unsafe { NSFontWeightRegular }
-                },
-                &NSColor::labelColor(),
+                &tracked_label(&prefix, &meta_font, prefix_color, 0.8),
+                NSRect::new(NSPoint::new(14.0, 9.0), NSSize::new(36.0, 18.0)),
+            );
+            row_box.addSubview(&prefix_lbl);
+
+            let title_lbl = make_attributed_label(
+                self.mtm,
+                &tracked_label(
+                    &primary,
+                    if is_selected {
+                        &title_selected_font
+                    } else {
+                        &title_font
+                    },
+                    primary_color,
+                    0.0,
+                ),
+                NSRect::new(
+                    NSPoint::new(54.0, 9.0),
+                    NSSize::new((list_w - 170.0).max(80.0), 18.0),
+                ),
             );
             row_box.addSubview(&title_lbl);
 
             if !right_text.is_empty() {
-                let badge_lbl = make_label(
+                let badge_lbl = make_attributed_label(
                     self.mtm,
-                    &right_text,
-                    NSRect::new(NSPoint::new(list_w - 98.0, 7.0), NSSize::new(88.0, 18.0)),
-                    11.5,
-                    unsafe { NSFontWeightRegular },
-                    &NSColor::secondaryLabelColor(),
+                    &tracked_label_aligned(
+                        &right_text.to_uppercase(),
+                        &meta_font,
+                        right_color,
+                        1.0,
+                        NSTextAlignment::Right,
+                        NSLineBreakMode::ByTruncatingTail,
+                    ),
+                    NSRect::new(NSPoint::new(list_w - 110.0, 9.0), NSSize::new(96.0, 18.0)),
                 );
-                badge_lbl.setAlignment(NSTextAlignment::Right);
                 row_box.addSubview(&badge_lbl);
+            }
+
+            // 1px horizontal divider along bottom edge of each row
+            if idx + 1 < row_count {
+                let rule = make_custom_box(
+                    self.mtm,
+                    NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(list_w, 1.0)),
+                );
+                rule.setBorderWidth(0.0);
+                rule.setFillColor(&p.rule_hairline);
+                row_box.addSubview(&rule);
             }
 
             // Full-row transparent click target
@@ -1532,13 +2150,12 @@ impl BrowserWindowController {
             click_btn.setTag(idx as isize);
             click_btn.setFrame(NSRect::new(
                 NSPoint::new(0.0, 0.0),
-                NSSize::new(list_w, SWITCHER_ROW_HEIGHT - 2.0),
+                NSSize::new(list_w, SWITCHER_ROW_HEIGHT),
             ));
             row_box.addSubview(&click_btn);
 
             self.ui.switcher_list.addSubview(&row_box);
-            let as_view: Retained<NSView> = row_box.into_super();
-            new_views.push(as_view);
+            new_views.push(row_box.into_super());
         }
 
         self.state.borrow_mut().switcher_row_subviews = new_views;
@@ -1550,9 +2167,14 @@ impl BrowserWindowController {
     }
 
     fn handle_escape(&self) {
-        let (switcher, find, zen_temp) = {
+        let (switcher, find, zen_temp, theme) = {
             let st = self.state.borrow();
-            (st.switcher_visible, st.find_visible, st.zen_mode && st.zen_omnibar_temp)
+            (
+                st.switcher_visible,
+                st.find_visible,
+                st.zen_mode && st.zen_omnibar_temp,
+                st.config.theme,
+            )
         };
 
         if switcher {
@@ -1565,6 +2187,8 @@ impl BrowserWindowController {
                 st.zen_omnibar_temp = false;
                 st.omnibar_editing = false;
             }
+            let p = EditorialPalette::for_theme(theme);
+            self.apply_omnibar_border(&p, false);
             self.layout_views();
             self.sync_omnibar_text();
             self.focus_active_webview();
@@ -1602,25 +2226,38 @@ impl BrowserWindowController {
     }
 
     fn update_status_pill(&self) {
-        let text = {
+        let (text, theme, is_toast) = {
             let st = self.state.borrow();
             if let Some(toast) = &st.status_toast {
-                Some(toast.clone())
+                (Some(format!("[{}]", toast.to_uppercase())), st.config.theme, true)
             } else {
                 let suspended = st.tab_manager.suspended_count();
                 if suspended > 0 {
-                    Some(format!("{suspended}z"))
+                    (Some(format!("[{:02} ZZZ]", suspended)), st.config.theme, false)
                 } else {
-                    None
+                    (None, st.config.theme, false)
                 }
             }
         };
 
+        let p = EditorialPalette::for_theme(theme);
         match text {
             Some(msg) => {
+                let color = if is_toast {
+                    &p.accent_cobalt
+                } else {
+                    &p.ink_muted
+                };
                 self.ui
                     .status_label
-                    .setStringValue(&NSString::from_str(&msg));
+                    .setAttributedStringValue(&tracked_label_aligned(
+                        &msg,
+                        &mono_medium(10.0),
+                        color,
+                        0.8,
+                        NSTextAlignment::Center,
+                        NSLineBreakMode::ByTruncatingTail,
+                    ));
                 self.ui.status_pill.setHidden(false);
             }
             None => {
@@ -1631,16 +2268,17 @@ impl BrowserWindowController {
     }
 
     fn sync_chrome_for_active_tab(&self) {
-        let (shield_enabled, is_ephemeral, host) = {
+        let (theme, shield_enabled, host) = {
             let st = self.state.borrow();
             let active = st.tab_manager.active_tab();
-            let shield = active.map(|t| t.is_shield_enabled).unwrap_or(true);
-            let ephemeral = active.map(|t| t.is_ephemeral).unwrap_or(false);
+            let shield = active
+                .map(|t| t.is_shield_enabled)
+                .unwrap_or(st.config.blocker_enabled);
             let host = active.and_then(|t| match st.tabs.get(&t.id) {
                 Some(LiveOrSuspendedTab::Live(h)) => Some(h.clone()),
                 _ => None,
             });
-            (shield, ephemeral, host)
+            (st.config.theme, shield, host)
         };
 
         if let Some(host) = host {
@@ -1656,36 +2294,13 @@ impl BrowserWindowController {
                 st.current_loading = loading;
                 st.current_progress = progress;
             }
-            self.ui.back_btn.setEnabled(can_back);
-            self.ui.forward_btn.setEnabled(can_fwd);
+            self.update_nav_buttons(theme, can_back, can_fwd);
         } else {
-            self.ui.back_btn.setEnabled(false);
-            self.ui.forward_btn.setEnabled(false);
+            self.update_nav_buttons(theme, false, false);
         }
 
-        // Shield button styling
-        if shield_enabled {
-            self.ui.shield_btn.setTitle(&NSString::from_str("● Shield"));
-            self.ui
-                .shield_btn
-                .setContentTintColor(Some(&NSColor::systemGreenColor()));
-        } else {
-            self.ui.shield_btn.setTitle(&NSString::from_str("○ Paused"));
-            self.ui
-                .shield_btn
-                .setContentTintColor(Some(&NSColor::systemOrangeColor()));
-        }
-
-        // Subtle omnibar tint for private/ephemeral tabs
-        if is_ephemeral {
-            self.ui
-                .omnibar_box
-                .setBorderColor(&NSColor::systemPurpleColor().colorWithAlphaComponent(0.55));
-        } else {
-            self.ui
-                .omnibar_box
-                .setBorderColor(&NSColor::separatorColor().colorWithAlphaComponent(0.55));
-        }
+        let p = EditorialPalette::for_theme(theme);
+        self.apply_shield_button_style(&p, shield_enabled);
 
         self.sync_omnibar_text();
         self.sync_window_title();
@@ -1702,13 +2317,7 @@ impl BrowserWindowController {
                 let text = st
                     .tab_manager
                     .active_tab()
-                    .map(|t| {
-                        if t.url.eq_ignore_ascii_case("about:blank") {
-                            String::new()
-                        } else {
-                            display_url(&t.url)
-                        }
-                    })
+                    .map(|t| display_url(&t.url))
                     .unwrap_or_default();
                 (false, text)
             }
@@ -1726,8 +2335,8 @@ impl BrowserWindowController {
             let st = self.state.borrow();
             st.tab_manager
                 .active_tab()
-                .map(|t| format!("{} — DrieIce", t.title))
-                .unwrap_or_else(|| "DrieIce".to_string())
+                .map(|t| format!("{} — DRIEICE", t.title))
+                .unwrap_or_else(|| "DRIEICE".to_string())
         };
         self.ui.window.setTitle(&NSString::from_str(&title));
     }
@@ -1743,7 +2352,7 @@ impl BrowserWindowController {
             self.ui.progress_bar.setHidden(false);
             self.ui.progress_bar.setFrame(NSRect::new(
                 NSPoint::new(0.0, 0.0),
-                NSSize::new((top_w * progress).max(12.0), PROGRESS_BAR_HEIGHT),
+                NSSize::new((top_w * progress).max(16.0), PROGRESS_BAR_HEIGHT),
             ));
         } else {
             self.ui.progress_bar.setHidden(true);
@@ -1751,12 +2360,12 @@ impl BrowserWindowController {
     }
 
     fn rebuild_tab_strip(&self) {
-        let (tabs, active_id, old_views) = {
+        let (tabs, active_id, old_views, theme) = {
             let mut st = self.state.borrow_mut();
             let old = std::mem::take(&mut st.tab_strip_subviews);
             let tabs = st.tab_manager.tabs().to_vec();
             let active = st.tab_manager.active_id();
-            (tabs, active, old)
+            (tabs, active, old, st.config.theme)
         };
 
         for v in old_views {
@@ -1768,145 +2377,252 @@ impl BrowserWindowController {
             return;
         }
 
-        let plus_w = 26.0;
-        let padding_x = 8.0;
-        let gap = 4.0;
-        let available_w = (strip_w - padding_x * 2.0 - plus_w - gap).max(60.0);
+        let p = EditorialPalette::for_theme(theme);
+        let plus_w = 38.0;
+        let available_w = (strip_w - plus_w).max(80.0);
         let tab_count = tabs.len() as f64;
-        let raw_tab_w = (available_w - gap * (tab_count - 1.0).max(0.0)) / tab_count;
-        let tab_w = raw_tab_w.clamp(78.0, 210.0);
+        let tab_w = (available_w / tab_count).clamp(96.0, 240.0);
 
-        let mut x = padding_x;
+        let mut x = 0.0;
         let mut new_views = Vec::with_capacity(tabs.len() + 1);
 
-        let regular_font = NSFont::systemFontOfSize_weight(11.5, unsafe { NSFontWeightRegular });
-        let active_font = NSFont::systemFontOfSize_weight(11.5, unsafe { NSFontWeightMedium });
-        let italic_font = make_italic_font(11.5);
+        let idx_font = mono_medium(10.0);
+        let regular_font = sans_regular(11.5);
+        let active_font = sans_medium(11.5);
+        let suspended_font = serif_italic(13.0);
+        let badge_font = mono_medium(9.0);
+        let close_font = mono_regular(12.0);
 
-        for tab in &tabs {
+        for (i, tab) in tabs.iter().enumerate() {
             let is_active = Some(tab.id) == active_id;
             let is_suspended = tab.lifecycle == TabLifecycle::Suspended;
 
-            let pill = make_custom_box(
+            // Flush edge-to-edge 0px cell resting on top of the 1px bottom rule
+            let cell = make_custom_box(
                 self.mtm,
-                NSRect::new(NSPoint::new(x, 3.0), NSSize::new(tab_w, TAB_STRIP_HEIGHT - 6.0)),
+                NSRect::new(NSPoint::new(x, 1.0), NSSize::new(tab_w, TAB_STRIP_HEIGHT - 1.0)),
             );
-            pill.setCornerRadius(6.0);
+            cell.setBorderWidth(0.0);
             if is_active {
-                pill.setFillColor(&NSColor::controlBackgroundColor());
-                pill.setBorderWidth(1.0);
-                if tab.is_ephemeral {
-                    pill.setBorderColor(&NSColor::systemPurpleColor().colorWithAlphaComponent(0.55));
-                } else {
-                    pill.setBorderColor(&NSColor::separatorColor().colorWithAlphaComponent(0.55));
-                }
+                cell.setFillColor(&p.bg_paper);
+            } else if is_suspended {
+                cell.setFillColor(&p.bg_recessed);
             } else {
-                pill.setFillColor(&NSColor::clearColor());
-                pill.setBorderWidth(0.0);
+                cell.setFillColor(&p.bg_base);
             }
 
-            let mut prefix = String::new();
-            if tab.is_pinned {
-                prefix.push_str("• ");
+            // Crisp 2px top electric cobalt rule on active tab
+            if is_active {
+                let top_rule = make_custom_box(
+                    self.mtm,
+                    NSRect::new(
+                        NSPoint::new(0.0, TAB_STRIP_HEIGHT - 3.0),
+                        NSSize::new(tab_w, 2.0),
+                    ),
+                );
+                top_rule.setBorderWidth(0.0);
+                top_rule.setFillColor(&p.accent_cobalt);
+                cell.addSubview(&top_rule);
             }
+
+            // 1px vertical hairline divider on right edge of cell
+            let right_rule = make_custom_box(
+                self.mtm,
+                NSRect::new(
+                    NSPoint::new(tab_w - 1.0, 0.0),
+                    NSSize::new(1.0, TAB_STRIP_HEIGHT - 1.0),
+                ),
+            );
+            right_rule.setBorderWidth(0.0);
+            right_rule.setFillColor(&p.rule_hairline);
+            cell.addSubview(&right_rule);
+
+            // Archival mono index "01", "02", ...
+            let idx_text = format!("{:02}", i + 1);
+            let idx_color = if is_active {
+                &p.accent_cobalt
+            } else {
+                &p.ink_muted
+            };
+            let idx_lbl = make_attributed_label(
+                self.mtm,
+                &tracked_label(&idx_text, &idx_font, idx_color, 0.8),
+                NSRect::new(NSPoint::new(8.0, 6.0), NSSize::new(22.0, 16.0)),
+            );
+            cell.addSubview(&idx_lbl);
+
+            let mut content_x = 30.0;
+
+            // Sharp inverted [PRIV] badge for ephemeral tabs
             if tab.is_ephemeral {
-                prefix.push_str("P · ");
+                let priv_w = 40.0;
+                let priv_box = make_custom_box(
+                    self.mtm,
+                    NSRect::new(NSPoint::new(content_x, 6.0), NSSize::new(priv_w, 16.0)),
+                );
+                priv_box.setBorderWidth(0.0);
+                priv_box.setFillColor(&p.inv_bg);
+                let priv_lbl = make_attributed_label(
+                    self.mtm,
+                    &tracked_label_aligned(
+                        "PRIV",
+                        &badge_font,
+                        &p.inv_fg,
+                        0.8,
+                        NSTextAlignment::Center,
+                        NSLineBreakMode::ByClipping,
+                    ),
+                    NSRect::new(NSPoint::new(0.0, 1.0), NSSize::new(priv_w, 14.0)),
+                );
+                priv_box.addSubview(&priv_lbl);
+                cell.addSubview(&priv_box);
+                content_x += priv_w + 5.0;
             }
-            if is_suspended {
-                prefix.push_str("z · ");
-            }
-            let display_title = format!("{prefix}{}", tab.title);
 
-            let close_w = 18.0;
-            let label_w = (tab_w - close_w - 10.0).max(20.0);
-            let title_btn = unsafe {
+            let close_w = 22.0;
+            let zzz_w = if is_suspended { 38.0 } else { 0.0 };
+            let title_w = (tab_w - content_x - close_w - zzz_w - 4.0).max(20.0);
+
+            let title_text = if tab.is_pinned {
+                format!("▪ {}", tab.title)
+            } else {
+                tab.title.clone()
+            };
+
+            let title_attr = if is_suspended {
+                tracked_label(&title_text, &suspended_font, &p.ink_muted, 0.1)
+            } else if is_active {
+                tracked_label(&title_text, &active_font, &p.ink_primary, 0.0)
+            } else {
+                tracked_label(&title_text, &regular_font, &p.ink_muted, 0.0)
+            };
+
+            let title_lbl = make_attributed_label(
+                self.mtm,
+                &title_attr,
+                NSRect::new(NSPoint::new(content_x, 6.0), NSSize::new(title_w, 17.0)),
+            );
+            cell.addSubview(&title_lbl);
+
+            // [ZZZ] mono indicator for suspended tabs
+            if is_suspended {
+                let zzz_lbl = make_attributed_label(
+                    self.mtm,
+                    &tracked_label_aligned(
+                        "[ZZZ]",
+                        &badge_font,
+                        &p.ink_muted,
+                        0.6,
+                        NSTextAlignment::Right,
+                        NSLineBreakMode::ByClipping,
+                    ),
+                    NSRect::new(
+                        NSPoint::new(tab_w - close_w - zzz_w - 2.0, 6.0),
+                        NSSize::new(zzz_w, 16.0),
+                    ),
+                );
+                cell.addSubview(&zzz_lbl);
+            }
+
+            // Full-cell transparent select button (excluding close button area)
+            let select_btn = unsafe {
                 NSButton::buttonWithTitle_target_action(
-                    &NSString::from_str(&display_title),
+                    &NSString::from_str(""),
                     Some(&*self.delegate),
                     Some(sel!(onSelectTab:)),
                     self.mtm,
                 )
             };
-            title_btn.setBordered(false);
-            title_btn.setAlignment(NSTextAlignment::Left);
-            title_btn.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-            title_btn.setTag(tab.id.0 as isize);
-            title_btn.setFrame(NSRect::new(
-                NSPoint::new(6.0, 1.0),
-                NSSize::new(label_w, TAB_STRIP_HEIGHT - 8.0),
+            select_btn.setBordered(false);
+            select_btn.setTag(tab.id.0 as isize);
+            select_btn.setFrame(NSRect::new(
+                NSPoint::new(0.0, 0.0),
+                NSSize::new((tab_w - close_w).max(12.0), TAB_STRIP_HEIGHT - 1.0),
             ));
+            cell.addSubview(&select_btn);
 
-            if is_suspended {
-                title_btn.setFont(Some(&italic_font));
-                title_btn.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
-            } else if is_active {
-                title_btn.setFont(Some(&active_font));
-                let tint = if tab.is_ephemeral {
-                    NSColor::systemPurpleColor()
-                } else {
-                    NSColor::labelColor()
-                };
-                title_btn.setContentTintColor(Some(&tint));
-            } else {
-                title_btn.setFont(Some(&regular_font));
-                let tint = if tab.is_ephemeral {
-                    NSColor::systemPurpleColor().colorWithAlphaComponent(0.75)
-                } else {
-                    NSColor::secondaryLabelColor()
-                };
-                title_btn.setContentTintColor(Some(&tint));
-            }
-            pill.addSubview(&title_btn);
-
+            // Close button "×"
             let close_btn = unsafe {
                 NSButton::buttonWithTitle_target_action(
-                    &NSString::from_str("×"),
+                    &NSString::from_str(""),
                     Some(&*self.delegate),
                     Some(sel!(onCloseTab:)),
                     self.mtm,
                 )
             };
             close_btn.setBordered(false);
-            close_btn.setFont(Some(&NSFont::systemFontOfSize_weight(12.0, unsafe {
-                NSFontWeightRegular
-            })));
-            close_btn.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
+            close_btn.setAttributedTitle(&tracked_label_aligned(
+                "×",
+                &close_font,
+                &p.ink_muted,
+                0.0,
+                NSTextAlignment::Center,
+                NSLineBreakMode::ByClipping,
+            ));
             close_btn.setTag(tab.id.0 as isize);
             close_btn.setFrame(NSRect::new(
-                NSPoint::new(tab_w - close_w - 2.0, 1.0),
-                NSSize::new(close_w, TAB_STRIP_HEIGHT - 8.0),
+                NSPoint::new(tab_w - close_w - 1.0, 2.0),
+                NSSize::new(close_w, TAB_STRIP_HEIGHT - 4.0),
             ));
-            pill.addSubview(&close_btn);
+            cell.addSubview(&close_btn);
 
-            self.ui.tab_strip.addSubview(&pill);
-            new_views.push(pill.into_super());
-            x += tab_w + gap;
-            if x + plus_w > strip_w - padding_x {
+            self.ui.tab_strip.addSubview(&cell);
+            new_views.push(cell.into_super());
+            x += tab_w;
+            if x + plus_w > strip_w {
                 break;
             }
         }
 
-        // Compact "+" new tab button
+        // Flush [ + ] grid cell on the right
+        let plus_x = x.min((strip_w - plus_w).max(0.0));
+        let plus_cell = make_custom_box(
+            self.mtm,
+            NSRect::new(
+                NSPoint::new(plus_x, 1.0),
+                NSSize::new(plus_w, TAB_STRIP_HEIGHT - 1.0),
+            ),
+        );
+        plus_cell.setBorderWidth(0.0);
+        plus_cell.setFillColor(&p.bg_base);
+
+        let plus_right_rule = make_custom_box(
+            self.mtm,
+            NSRect::new(
+                NSPoint::new(plus_w - 1.0, 0.0),
+                NSSize::new(1.0, TAB_STRIP_HEIGHT - 1.0),
+            ),
+        );
+        plus_right_rule.setBorderWidth(0.0);
+        plus_right_rule.setFillColor(&p.rule_hairline);
+        plus_cell.addSubview(&plus_right_rule);
+
         let plus_btn = unsafe {
             NSButton::buttonWithTitle_target_action(
-                &NSString::from_str("+"),
+                &NSString::from_str(""),
                 Some(&*self.delegate),
                 Some(sel!(onNewTab:)),
                 self.mtm,
             )
         };
         plus_btn.setBordered(false);
-        plus_btn.setFont(Some(&NSFont::systemFontOfSize_weight(14.0, unsafe {
-            NSFontWeightLight
-        })));
-        plus_btn.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+        plus_btn.setAttributedTitle(&tracked_label_aligned(
+            "+",
+            &mono_medium(13.0),
+            &p.ink_primary,
+            0.0,
+            NSTextAlignment::Center,
+            NSLineBreakMode::ByClipping,
+        ));
         plus_btn.setToolTip(Some(&NSString::from_str("New Tab (⌘T)")));
         plus_btn.setFrame(NSRect::new(
-            NSPoint::new(x.min(strip_w - plus_w - 4.0), 3.0),
-            NSSize::new(plus_w, TAB_STRIP_HEIGHT - 6.0),
+            NSPoint::new(0.0, 0.0),
+            NSSize::new(plus_w - 1.0, TAB_STRIP_HEIGHT - 1.0),
         ));
-        self.ui.tab_strip.addSubview(&plus_btn);
-        new_views.push(plus_btn.into_super().into_super());
+        plus_cell.addSubview(&plus_btn);
+
+        self.ui.tab_strip.addSubview(&plus_cell);
+        new_views.push(plus_cell.into_super());
 
         self.state.borrow_mut().tab_strip_subviews = new_views;
     }
@@ -1919,7 +2635,8 @@ impl BrowserWindowController {
         let (show_top_bar, show_tab_strip, find_visible, switcher_visible, switcher_rows) = {
             let st = self.state.borrow();
             let top = !st.zen_mode || st.zen_omnibar_temp;
-            let strip = !st.zen_mode && (!st.config.auto_hide_single_tab || st.tab_manager.len() > 1);
+            let strip =
+                !st.zen_mode && (!st.config.auto_hide_single_tab || st.tab_manager.len() > 1);
             (
                 top,
                 strip,
@@ -1932,7 +2649,7 @@ impl BrowserWindowController {
         let top_h = if show_top_bar { TOP_BAR_HEIGHT } else { 0.0 };
         let strip_h = if show_tab_strip { TAB_STRIP_HEIGHT } else { 0.0 };
 
-        // Top bar
+        // Top chrome bar
         self.ui.top_bar.setHidden(!show_top_bar);
         self.ui.top_bar.setFrame(NSRect::new(
             NSPoint::new(0.0, h - top_h),
@@ -1960,7 +2677,6 @@ impl BrowserWindowController {
             NSSize::new(w, web_h),
         ));
 
-        // Ensure active webview tracks container bounds cleanly
         if let Some(host) = self.active_live_host() {
             host.borrow().web_view().setFrame(NSRect::new(
                 NSPoint::new(0.0, 0.0),
@@ -1968,7 +2684,7 @@ impl BrowserWindowController {
             ));
         }
 
-        // Find bar overlay (top-right inside web area)
+        // Inline Find Bar (flush top-right with 1px strong border)
         self.ui.find_bar.setHidden(!find_visible);
         if find_visible {
             let fx = (w - FIND_BAR_WIDTH - 12.0).max(8.0);
@@ -1979,12 +2695,12 @@ impl BrowserWindowController {
             ));
         }
 
-        // Quick Switcher overlay (centered near top of window)
+        // Command & Tab Switcher (opaque 0px Swiss editorial sheet)
         self.ui.switcher_container.setHidden(!switcher_visible);
         if switcher_visible {
-            let card_w = SWITCHER_WIDTH.min((w - 32.0).max(320.0));
+            let card_w = SWITCHER_WIDTH.min((w - 32.0).max(340.0));
             let list_h = (switcher_rows as f64) * SWITCHER_ROW_HEIGHT;
-            let card_h = SWITCHER_INPUT_HEIGHT + if switcher_rows > 0 { list_h + 12.0 } else { 4.0 };
+            let card_h = SWITCHER_HEADER_HEIGHT + SWITCHER_INPUT_HEIGHT + list_h + 2.0;
             let sx = ((w - card_w) * 0.5).max(8.0);
             let sy = (h - top_h - card_h - 28.0).max(16.0);
 
@@ -1992,22 +2708,48 @@ impl BrowserWindowController {
                 NSPoint::new(sx, sy),
                 NSSize::new(card_w, card_h),
             ));
-            self.ui.switcher_blur.setFrame(NSRect::new(
+
+            let inner_w = card_w - 2.0;
+            let header_y = card_h - 1.0 - SWITCHER_HEADER_HEIGHT;
+            self.ui.switcher_header.setFrame(NSRect::new(
+                NSPoint::new(1.0, header_y),
+                NSSize::new(inner_w, SWITCHER_HEADER_HEIGHT),
+            ));
+            self.ui.switcher_title.setFrame(NSRect::new(
+                NSPoint::new(14.0, 7.0),
+                NSSize::new(inner_w - 80.0, 20.0),
+            ));
+            self.ui.switcher_esc.setFrame(NSRect::new(
+                NSPoint::new(inner_w - 58.0, 9.0),
+                NSSize::new(44.0, 16.0),
+            ));
+            self.ui.switcher_header_rule.setFrame(NSRect::new(
                 NSPoint::new(0.0, 0.0),
-                NSSize::new(card_w, card_h),
+                NSSize::new(inner_w, 1.0),
+            ));
+
+            let input_y = header_y - SWITCHER_INPUT_HEIGHT;
+            self.ui.switcher_input_box.setFrame(NSRect::new(
+                NSPoint::new(1.0, input_y),
+                NSSize::new(inner_w, SWITCHER_INPUT_HEIGHT),
+            ));
+            self.ui.switcher_prompt.setFrame(NSRect::new(
+                NSPoint::new(14.0, 10.0),
+                NSSize::new(18.0, 20.0),
             ));
             self.ui.switcher_field.setFrame(NSRect::new(
-                NSPoint::new(14.0, card_h - SWITCHER_INPUT_HEIGHT + 8.0),
-                NSSize::new(card_w - 28.0, 24.0),
+                NSPoint::new(34.0, 10.0),
+                NSSize::new(inner_w - 48.0, 20.0),
             ));
             self.ui.switcher_divider.setHidden(switcher_rows == 0);
             self.ui.switcher_divider.setFrame(NSRect::new(
-                NSPoint::new(0.0, card_h - SWITCHER_INPUT_HEIGHT),
-                NSSize::new(card_w, 1.0),
+                NSPoint::new(0.0, 0.0),
+                NSSize::new(inner_w, 1.0),
             ));
+
             self.ui.switcher_list.setFrame(NSRect::new(
-                NSPoint::new(0.0, 6.0),
-                NSSize::new(card_w, list_h),
+                NSPoint::new(1.0, 1.0),
+                NSSize::new(inner_w, list_h),
             ));
         }
 
@@ -2020,50 +2762,105 @@ impl BrowserWindowController {
             return;
         }
 
-        let nav_y = 7.0;
+        let cell_h = TOP_BAR_HEIGHT - 1.0;
+
+        // Left cells: traffic-light gutter (76px) | [←] | [→] | DRIEICE |
+        let mut lx = TRAFFIC_LIGHT_INSET;
+        self.ui.div_left_1.setFrame(NSRect::new(
+            NSPoint::new(lx, 1.0),
+            NSSize::new(1.0, cell_h),
+        ));
+        lx += 1.0;
+
         self.ui.back_btn.setFrame(NSRect::new(
-            NSPoint::new(TRAFFIC_LIGHT_INSET + 2.0, nav_y),
-            NSSize::new(24.0, 24.0),
+            NSPoint::new(lx, 1.0),
+            NSSize::new(30.0, cell_h),
         ));
+        lx += 30.0;
+
+        self.ui.div_left_2.setFrame(NSRect::new(
+            NSPoint::new(lx, 1.0),
+            NSSize::new(1.0, cell_h),
+        ));
+        lx += 1.0;
+
         self.ui.forward_btn.setFrame(NSRect::new(
-            NSPoint::new(TRAFFIC_LIGHT_INSET + 26.0, nav_y),
-            NSSize::new(24.0, 24.0),
+            NSPoint::new(lx, 1.0),
+            NSSize::new(30.0, cell_h),
+        ));
+        lx += 30.0;
+
+        self.ui.div_left_3.setFrame(NSRect::new(
+            NSPoint::new(lx, 1.0),
+            NSSize::new(1.0, cell_h),
+        ));
+        lx += 1.0;
+
+        self.ui.brand_btn.setFrame(NSRect::new(
+            NSPoint::new(lx, 1.0),
+            NSSize::new(88.0, cell_h),
+        ));
+        lx += 88.0;
+
+        self.ui.div_left_4.setFrame(NSRect::new(
+            NSPoint::new(lx, 1.0),
+            NSSize::new(1.0, cell_h),
+        ));
+        lx += 1.0;
+
+        // Right cells: | [status] | [SHIELD: ON] | [☾]
+        let mut rx = w;
+
+        let theme_w = 40.0;
+        rx -= theme_w;
+        self.ui.theme_btn.setFrame(NSRect::new(
+            NSPoint::new(rx, 1.0),
+            NSSize::new(theme_w, cell_h),
         ));
 
-        let mut right_edge = w - 10.0;
+        rx -= 1.0;
+        self.ui.div_right_2.setFrame(NSRect::new(
+            NSPoint::new(rx, 1.0),
+            NSSize::new(1.0, cell_h),
+        ));
 
-        // Shield toggle button on the far right
-        let shield_w = 72.0;
-        right_edge -= shield_w;
+        let shield_w = 104.0;
+        rx -= shield_w;
         self.ui.shield_btn.setFrame(NSRect::new(
-            NSPoint::new(right_edge, 8.0),
-            NSSize::new(shield_w, 22.0),
+            NSPoint::new(rx, 1.0),
+            NSSize::new(shield_w, cell_h),
         ));
 
-        // Optional status / suspended-count pill just left of Shield
+        rx -= 1.0;
+        self.ui.div_right_1.setFrame(NSRect::new(
+            NSPoint::new(rx, 1.0),
+            NSSize::new(1.0, cell_h),
+        ));
+
+        // Optional status / suspended-count cell just left of Shield divider
         if !self.ui.status_pill.isHidden() {
             let text_len = self.ui.status_label.stringValue().to_string().len();
-            let pill_w = ((text_len as f64) * 6.8 + 18.0).clamp(32.0, 152.0);
-            right_edge -= pill_w + 6.0;
+            let pill_w = ((text_len as f64) * 7.2 + 16.0).clamp(64.0, 168.0);
+            rx -= pill_w + 8.0;
             self.ui.status_pill.setFrame(NSRect::new(
-                NSPoint::new(right_edge, 8.0),
-                NSSize::new(pill_w, 22.0),
+                NSPoint::new(rx, 8.0),
+                NSSize::new(pill_w, 24.0),
             ));
             self.ui.status_label.setFrame(NSRect::new(
-                NSPoint::new(6.0, 3.0),
-                NSSize::new(pill_w - 12.0, 16.0),
+                NSPoint::new(4.0, 4.0),
+                NSSize::new(pill_w - 8.0, 16.0),
             ));
         }
 
-        // Expanding Omnibar pill between Back/Forward and right-side controls
-        let omni_x = TRAFFIC_LIGHT_INSET + 58.0;
-        let omni_w = (right_edge - omni_x - 8.0).max(120.0);
+        // Center expanding 0px omnibar cell
+        let omni_x = lx + 8.0;
+        let omni_w = (rx - omni_x - 8.0).max(120.0);
         self.ui.omnibar_box.setFrame(NSRect::new(
             NSPoint::new(omni_x, 6.0),
-            NSSize::new(omni_w, 26.0),
+            NSSize::new(omni_w, 28.0),
         ));
         self.ui.omnibar.setFrame(NSRect::new(
-            NSPoint::new(10.0, 4.0),
+            NSPoint::new(10.0, 5.0),
             NSSize::new((omni_w - 20.0).max(40.0), 18.0),
         ));
 
@@ -2074,7 +2871,6 @@ impl BrowserWindowController {
     }
 
     fn bring_overlays_to_front(&self) {
-        // Re-adding ensures overlays remain above newly inserted WKWebView subviews.
         self.ui.find_bar.removeFromSuperview();
         self.ui.web_container.addSubview(&self.ui.find_bar);
 
@@ -2112,7 +2908,27 @@ impl BrowserWindowController {
     }
 }
 
-fn build_ui(mtm: MainThreadMarker, delegate: &WindowDelegateHandler) -> UiHandles {
+fn is_internal_url(url: &str) -> bool {
+    url.trim().to_ascii_lowercase().starts_with("drieice://")
+}
+
+fn is_newtab_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower == "drieice://newtab" || lower == "drieice://newtab/"
+}
+
+fn is_system_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower == "drieice://system" || lower == "drieice://system/"
+}
+
+fn build_ui(
+    mtm: MainThreadMarker,
+    delegate: &WindowDelegateHandler,
+    initial_theme: ThemePreference,
+) -> UiHandles {
+    let p = EditorialPalette::for_theme(initial_theme);
+
     let rect = NSRect::new(
         NSPoint::new(0.0, 0.0),
         NSSize::new(DEFAULT_WIN_WIDTH, DEFAULT_WIN_HEIGHT),
@@ -2137,11 +2953,12 @@ fn build_ui(mtm: MainThreadMarker, delegate: &WindowDelegateHandler) -> UiHandle
         window.setReleasedWhenClosed(false);
     }
     window.setMinSize(NSSize::new(MIN_WIN_WIDTH, MIN_WIN_HEIGHT));
-    window.setTitle(&NSString::from_str("DrieIce"));
+    window.setTitle(&NSString::from_str("DRIEICE"));
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
     window.setTitlebarAppearsTransparent(true);
     window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
-    window.setBackgroundColor(Some(&NSColor::windowBackgroundColor()));
+    window.setAppearance(window_appearance(initial_theme).as_deref());
+    window.setBackgroundColor(Some(&p.bg_base));
     window.setDelegate(Some(ProtocolObject::from_ref(delegate)));
     window.center();
 
@@ -2151,7 +2968,7 @@ fn build_ui(mtm: MainThreadMarker, delegate: &WindowDelegateHandler) -> UiHandle
     );
     window.setContentView(Some(&root_view));
 
-    // Top Chrome Bar
+    // 1. Top Chrome Bar (40px Swiss grid, 0px radius)
     let top_bar = make_custom_box(
         mtm,
         NSRect::new(
@@ -2159,27 +2976,32 @@ fn build_ui(mtm: MainThreadMarker, delegate: &WindowDelegateHandler) -> UiHandle
             NSSize::new(DEFAULT_WIN_WIDTH, TOP_BAR_HEIGHT),
         ),
     );
-    top_bar.setFillColor(&NSColor::windowBackgroundColor());
+    top_bar.setFillColor(&p.bg_base);
     top_bar.setBorderWidth(0.0);
 
-    let back_btn = make_nav_button(mtm, "‹", "Back (⌘[)", delegate, sel!(onBack:));
-    let forward_btn = make_nav_button(mtm, "›", "Forward (⌘])", delegate, sel!(onForward:));
+    let div_left_1 = make_hairline(mtm, &p.rule_hairline);
+    let div_left_2 = make_hairline(mtm, &p.rule_hairline);
+    let div_left_3 = make_hairline(mtm, &p.rule_hairline);
+    let div_left_4 = make_hairline(mtm, &p.rule_hairline);
+    let div_right_1 = make_hairline(mtm, &p.rule_hairline);
+    let div_right_2 = make_hairline(mtm, &p.rule_hairline);
+
+    let back_btn = make_flat_button(mtm, "Back (⌘[)", delegate, sel!(onBack:));
+    let forward_btn = make_flat_button(mtm, "Forward (⌘])", delegate, sel!(onForward:));
     back_btn.setEnabled(false);
     forward_btn.setEnabled(false);
-    top_bar.addSubview(&back_btn);
-    top_bar.addSubview(&forward_btn);
+
+    let brand_btn = make_flat_button(mtm, "New Tab Folio (drieice://newtab)", delegate, sel!(onHome:));
 
     let omnibar_box = make_custom_box(
         mtm,
-        NSRect::new(NSPoint::new(140.0, 6.0), NSSize::new(600.0, 26.0)),
+        NSRect::new(NSPoint::new(230.0, 6.0), NSSize::new(600.0, 28.0)),
     );
-    omnibar_box.setCornerRadius(7.0);
     omnibar_box.setBorderWidth(1.0);
-    omnibar_box.setBorderColor(&NSColor::separatorColor().colorWithAlphaComponent(0.55));
-    omnibar_box.setFillColor(&NSColor::textBackgroundColor().colorWithAlphaComponent(0.75));
+    omnibar_box.setBorderColor(&p.rule_hairline);
+    omnibar_box.setFillColor(&p.bg_paper);
 
     let omnibar = NSTextField::textFieldWithString(&NSString::from_str(""), mtm);
-    omnibar.setPlaceholderString(Some(&NSString::from_str("Search or enter URL")));
     omnibar.setBordered(false);
     omnibar.setBezeled(false);
     omnibar.setDrawsBackground(false);
@@ -2188,73 +3010,75 @@ fn build_ui(mtm: MainThreadMarker, delegate: &WindowDelegateHandler) -> UiHandle
     omnibar.setUsesSingleLineMode(true);
     omnibar.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     omnibar.setFocusRingType(NSFocusRingType::None);
-    omnibar.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe {
-        NSFontWeightRegular
-    })));
+    omnibar.setFont(Some(&mono_regular(12.5)));
+    omnibar.setTextColor(Some(&p.ink_primary));
     omnibar.setTag(TAG_OMNIBAR);
     unsafe {
         omnibar.setDelegate(Some(ProtocolObject::from_ref(delegate)));
     }
     omnibar_box.addSubview(&omnibar);
-    top_bar.addSubview(&omnibar_box);
-
-    let shield_btn = unsafe {
-        NSButton::buttonWithTitle_target_action(
-            &NSString::from_str("● Shield"),
-            Some(delegate),
-            Some(sel!(onShield:)),
-            mtm,
-        )
-    };
-    shield_btn.setBordered(false);
-    shield_btn.setBezelStyle(NSBezelStyle::AccessoryBarAction);
-    shield_btn.setFont(Some(&NSFont::systemFontOfSize_weight(11.5, unsafe {
-        NSFontWeightMedium
-    })));
-    shield_btn.setToolTip(Some(&NSString::from_str("Toggle Content Blocker Shield (⇧⌘S)")));
-    top_bar.addSubview(&shield_btn);
 
     let status_pill = make_custom_box(
         mtm,
-        NSRect::new(NSPoint::new(0.0, 8.0), NSSize::new(100.0, 22.0)),
+        NSRect::new(NSPoint::new(0.0, 8.0), NSSize::new(88.0, 24.0)),
     );
-    status_pill.setCornerRadius(11.0);
-    status_pill.setBorderWidth(0.0);
-    status_pill.setFillColor(&NSColor::controlBackgroundColor());
+    status_pill.setBorderWidth(1.0);
+    status_pill.setBorderColor(&p.rule_hairline);
+    status_pill.setFillColor(&p.bg_recessed);
     status_pill.setHidden(true);
 
-    let status_label = make_label(
-        mtm,
-        "",
-        NSRect::new(NSPoint::new(6.0, 3.0), NSSize::new(88.0, 16.0)),
-        11.0,
-        unsafe { NSFontWeightMedium },
-        &NSColor::secondaryLabelColor(),
-    );
-    status_label.setAlignment(NSTextAlignment::Center);
+    let status_label = NSTextField::textFieldWithString(&NSString::from_str(""), mtm);
+    status_label.setEditable(false);
+    status_label.setSelectable(false);
+    status_label.setBordered(false);
+    status_label.setBezeled(false);
+    status_label.setDrawsBackground(false);
+    status_label.setUsesSingleLineMode(true);
+    status_label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     status_pill.addSubview(&status_label);
-    top_bar.addSubview(&status_pill);
 
-    let top_separator = make_custom_box(
+    let shield_btn = make_flat_button(
         mtm,
-        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(DEFAULT_WIN_WIDTH, 1.0)),
+        "Toggle Content Blocker Shield (⇧⌘S)",
+        delegate,
+        sel!(onShield:),
     );
-    top_separator.setBorderWidth(0.0);
-    top_separator.setFillColor(&NSColor::separatorColor().colorWithAlphaComponent(0.35));
-    top_bar.addSubview(&top_separator);
+    let theme_btn = make_flat_button(
+        mtm,
+        "Toggle Parchment / Obsidian Theme (⇧⌘D)",
+        delegate,
+        sel!(onToggleTheme:),
+    );
+
+    let top_separator = make_hairline(mtm, &p.rule_strong);
 
     let progress_bar = make_custom_box(
         mtm,
         NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, PROGRESS_BAR_HEIGHT)),
     );
     progress_bar.setBorderWidth(0.0);
-    progress_bar.setFillColor(&NSColor::controlAccentColor());
+    progress_bar.setFillColor(&p.accent_cobalt);
     progress_bar.setHidden(true);
+
+    top_bar.addSubview(&div_left_1);
+    top_bar.addSubview(&back_btn);
+    top_bar.addSubview(&div_left_2);
+    top_bar.addSubview(&forward_btn);
+    top_bar.addSubview(&div_left_3);
+    top_bar.addSubview(&brand_btn);
+    top_bar.addSubview(&div_left_4);
+    top_bar.addSubview(&omnibar_box);
+    top_bar.addSubview(&status_pill);
+    top_bar.addSubview(&div_right_1);
+    top_bar.addSubview(&shield_btn);
+    top_bar.addSubview(&div_right_2);
+    top_bar.addSubview(&theme_btn);
+    top_bar.addSubview(&top_separator);
     top_bar.addSubview(&progress_bar);
 
     root_view.addSubview(&top_bar);
 
-    // Slim Tab Strip
+    // 2. Editorial Index Tab Strip (30px, flush Swiss grid)
     let tab_strip = make_custom_box(
         mtm,
         NSRect::new(
@@ -2262,19 +3086,14 @@ fn build_ui(mtm: MainThreadMarker, delegate: &WindowDelegateHandler) -> UiHandle
             NSSize::new(DEFAULT_WIN_WIDTH, TAB_STRIP_HEIGHT),
         ),
     );
-    tab_strip.setFillColor(&NSColor::windowBackgroundColor());
+    tab_strip.setFillColor(&p.bg_base);
     tab_strip.setBorderWidth(0.0);
 
-    let tab_strip_separator = make_custom_box(
-        mtm,
-        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(DEFAULT_WIN_WIDTH, 1.0)),
-    );
-    tab_strip_separator.setBorderWidth(0.0);
-    tab_strip_separator.setFillColor(&NSColor::separatorColor().colorWithAlphaComponent(0.35));
+    let tab_strip_separator = make_hairline(mtm, &p.rule_strong);
     tab_strip.addSubview(&tab_strip_separator);
     root_view.addSubview(&tab_strip);
 
-    // Web Content Container
+    // 3. Web Content Container
     let web_container = NSView::initWithFrame(
         mtm.alloc(),
         NSRect::new(
@@ -2284,7 +3103,7 @@ fn build_ui(mtm: MainThreadMarker, delegate: &WindowDelegateHandler) -> UiHandle
     );
     root_view.addSubview(&web_container);
 
-    // Inline Find-in-Page Overlay Bar
+    // 4. Inline Find-in-Page Bar (0px opaque Swiss cell, 1px solid rule_strong)
     let find_bar = make_custom_box(
         mtm,
         NSRect::new(
@@ -2292,14 +3111,19 @@ fn build_ui(mtm: MainThreadMarker, delegate: &WindowDelegateHandler) -> UiHandle
             NSSize::new(FIND_BAR_WIDTH, FIND_BAR_HEIGHT),
         ),
     );
-    find_bar.setCornerRadius(8.0);
     find_bar.setBorderWidth(1.0);
-    find_bar.setBorderColor(&NSColor::separatorColor().colorWithAlphaComponent(0.65));
-    find_bar.setFillColor(&NSColor::windowBackgroundColor().colorWithAlphaComponent(0.96));
+    find_bar.setBorderColor(&p.rule_strong);
+    find_bar.setFillColor(&p.bg_base);
     find_bar.setHidden(true);
 
+    let find_prefix = make_attributed_label(
+        mtm,
+        &tracked_label("FIND /", &mono_medium(10.5), &p.accent_cobalt, 1.0),
+        NSRect::new(NSPoint::new(10.0, 9.0), NSSize::new(50.0, 16.0)),
+    );
+    find_bar.addSubview(&find_prefix);
+
     let find_field = NSTextField::textFieldWithString(&NSString::from_str(""), mtm);
-    find_field.setPlaceholderString(Some(&NSString::from_str("Find in page…")));
     find_field.setBordered(false);
     find_field.setBezeled(false);
     find_field.setDrawsBackground(false);
@@ -2307,69 +3131,126 @@ fn build_ui(mtm: MainThreadMarker, delegate: &WindowDelegateHandler) -> UiHandle
     find_field.setSelectable(true);
     find_field.setUsesSingleLineMode(true);
     find_field.setFocusRingType(NSFocusRingType::None);
-    find_field.setFont(Some(&NSFont::systemFontOfSize_weight(12.5, unsafe {
-        NSFontWeightRegular
-    })));
+    find_field.setFont(Some(&mono_regular(12.0)));
+    find_field.setTextColor(Some(&p.ink_primary));
     find_field.setTag(TAG_FIND_FIELD);
     find_field.setFrame(NSRect::new(
-        NSPoint::new(10.0, 7.0),
-        NSSize::new(FIND_BAR_WIDTH - 92.0, 20.0),
+        NSPoint::new(62.0, 7.0),
+        NSSize::new(FIND_BAR_WIDTH - 160.0, 20.0),
     ));
     unsafe {
         find_field.setDelegate(Some(ProtocolObject::from_ref(delegate)));
     }
     find_bar.addSubview(&find_field);
 
-    let find_prev_btn = make_nav_button(mtm, "‹", "Previous Match (⇧↩)", delegate, sel!(onFindPrev:));
+    let find_div_1 = make_hairline(mtm, &p.rule_hairline);
+    find_div_1.setFrame(NSRect::new(
+        NSPoint::new(FIND_BAR_WIDTH - 93.0, 1.0),
+        NSSize::new(1.0, FIND_BAR_HEIGHT - 2.0),
+    ));
+    let find_prev_btn = make_flat_button(mtm, "Previous Match (⇧↩)", delegate, sel!(onFindPrev:));
     find_prev_btn.setFrame(NSRect::new(
-        NSPoint::new(FIND_BAR_WIDTH - 78.0, 5.0),
-        NSSize::new(22.0, 24.0),
+        NSPoint::new(FIND_BAR_WIDTH - 92.0, 1.0),
+        NSSize::new(30.0, FIND_BAR_HEIGHT - 2.0),
     ));
-    let find_next_btn = make_nav_button(mtm, "›", "Next Match (↩)", delegate, sel!(onFindNext:));
+
+    let find_div_2 = make_hairline(mtm, &p.rule_hairline);
+    find_div_2.setFrame(NSRect::new(
+        NSPoint::new(FIND_BAR_WIDTH - 62.0, 1.0),
+        NSSize::new(1.0, FIND_BAR_HEIGHT - 2.0),
+    ));
+    let find_next_btn = make_flat_button(mtm, "Next Match (↩)", delegate, sel!(onFindNext:));
     find_next_btn.setFrame(NSRect::new(
-        NSPoint::new(FIND_BAR_WIDTH - 54.0, 5.0),
-        NSSize::new(22.0, 24.0),
+        NSPoint::new(FIND_BAR_WIDTH - 61.0, 1.0),
+        NSSize::new(30.0, FIND_BAR_HEIGHT - 2.0),
     ));
-    let find_close_btn = make_nav_button(mtm, "×", "Close Find (⎋)", delegate, sel!(onFindClose:));
+
+    let find_div_3 = make_hairline(mtm, &p.rule_hairline);
+    find_div_3.setFrame(NSRect::new(
+        NSPoint::new(FIND_BAR_WIDTH - 31.0, 1.0),
+        NSSize::new(1.0, FIND_BAR_HEIGHT - 2.0),
+    ));
+    let find_close_btn = make_flat_button(mtm, "Close Find (⎋)", delegate, sel!(onFindClose:));
     find_close_btn.setFrame(NSRect::new(
-        NSPoint::new(FIND_BAR_WIDTH - 28.0, 5.0),
-        NSSize::new(22.0, 24.0),
+        NSPoint::new(FIND_BAR_WIDTH - 30.0, 1.0),
+        NSSize::new(29.0, FIND_BAR_HEIGHT - 2.0),
     ));
+
+    find_bar.addSubview(&find_div_1);
     find_bar.addSubview(&find_prev_btn);
+    find_bar.addSubview(&find_div_2);
     find_bar.addSubview(&find_next_btn);
+    find_bar.addSubview(&find_div_3);
     find_bar.addSubview(&find_close_btn);
     web_container.addSubview(&find_bar);
 
-    // Quick Tab & Command Switcher Overlay (Cmd+K)
+    // 5. Command & Tab Switcher (0px opaque Swiss editorial sheet, NO blur)
     let switcher_container = make_custom_box(
         mtm,
         NSRect::new(
             NSPoint::new(0.0, 0.0),
-            NSSize::new(SWITCHER_WIDTH, SWITCHER_INPUT_HEIGHT),
+            NSSize::new(SWITCHER_WIDTH, SWITCHER_HEADER_HEIGHT + SWITCHER_INPUT_HEIGHT),
         ),
     );
-    switcher_container.setCornerRadius(11.0);
     switcher_container.setBorderWidth(1.0);
-    switcher_container.setBorderColor(&NSColor::separatorColor().colorWithAlphaComponent(0.7));
-    switcher_container.setFillColor(&NSColor::windowBackgroundColor().colorWithAlphaComponent(0.92));
+    switcher_container.setBorderColor(&p.rule_strong);
+    switcher_container.setFillColor(&p.bg_base);
     switcher_container.setHidden(true);
 
-    let switcher_blur = NSVisualEffectView::initWithFrame(
-        mtm.alloc(),
+    let switcher_header = make_custom_box(
+        mtm,
         NSRect::new(
-            NSPoint::new(0.0, 0.0),
-            NSSize::new(SWITCHER_WIDTH, SWITCHER_INPUT_HEIGHT),
+            NSPoint::new(1.0, SWITCHER_INPUT_HEIGHT),
+            NSSize::new(SWITCHER_WIDTH - 2.0, SWITCHER_HEADER_HEIGHT),
         ),
     );
-    switcher_blur.setMaterial(NSVisualEffectMaterial::Popover);
-    switcher_blur.setBlendingMode(NSVisualEffectBlendingMode::WithinWindow);
-    switcher_blur.setState(NSVisualEffectState::Active);
-    switcher_container.addSubview(&switcher_blur);
+    switcher_header.setBorderWidth(0.0);
+    switcher_header.setFillColor(&p.bg_recessed);
+
+    let switcher_title = make_attributed_label(
+        mtm,
+        &tracked_label("Index & Commands", &serif_display(16.0), &p.ink_primary, -0.2),
+        NSRect::new(NSPoint::new(14.0, 7.0), NSSize::new(320.0, 20.0)),
+    );
+    let switcher_esc = make_attributed_label(
+        mtm,
+        &tracked_label_aligned(
+            "ESC",
+            &mono_medium(10.0),
+            &p.ink_muted,
+            1.2,
+            NSTextAlignment::Right,
+            NSLineBreakMode::ByClipping,
+        ),
+        NSRect::new(NSPoint::new(SWITCHER_WIDTH - 60.0, 9.0), NSSize::new(44.0, 16.0)),
+    );
+    let switcher_header_rule = make_hairline(mtm, &p.rule_hairline);
+    switcher_header.addSubview(&switcher_title);
+    switcher_header.addSubview(&switcher_esc);
+    switcher_header.addSubview(&switcher_header_rule);
+    switcher_container.addSubview(&switcher_header);
+
+    let switcher_input_box = make_custom_box(
+        mtm,
+        NSRect::new(
+            NSPoint::new(1.0, 1.0),
+            NSSize::new(SWITCHER_WIDTH - 2.0, SWITCHER_INPUT_HEIGHT),
+        ),
+    );
+    switcher_input_box.setBorderWidth(0.0);
+    switcher_input_box.setFillColor(&p.bg_paper);
+
+    let switcher_prompt = NSTextField::textFieldWithString(&NSString::from_str(">"), mtm);
+    switcher_prompt.setEditable(false);
+    switcher_prompt.setSelectable(false);
+    switcher_prompt.setBordered(false);
+    switcher_prompt.setBezeled(false);
+    switcher_prompt.setDrawsBackground(false);
+    switcher_prompt.setFont(Some(&mono_medium(14.0)));
+    switcher_prompt.setTextColor(Some(&p.accent_cobalt));
+    switcher_input_box.addSubview(&switcher_prompt);
 
     let switcher_field = NSTextField::textFieldWithString(&NSString::from_str(""), mtm);
-    switcher_field.setPlaceholderString(Some(&NSString::from_str(
-        "Switch tab or run command…",
-    )));
     switcher_field.setBordered(false);
     switcher_field.setBezeled(false);
     switcher_field.setDrawsBackground(false);
@@ -2377,26 +3258,21 @@ fn build_ui(mtm: MainThreadMarker, delegate: &WindowDelegateHandler) -> UiHandle
     switcher_field.setSelectable(true);
     switcher_field.setUsesSingleLineMode(true);
     switcher_field.setFocusRingType(NSFocusRingType::None);
-    switcher_field.setFont(Some(&NSFont::systemFontOfSize_weight(14.0, unsafe {
-        NSFontWeightRegular
-    })));
+    switcher_field.setFont(Some(&mono_regular(13.0)));
+    switcher_field.setTextColor(Some(&p.ink_primary));
     switcher_field.setTag(TAG_SWITCHER_FIELD);
     unsafe {
         switcher_field.setDelegate(Some(ProtocolObject::from_ref(delegate)));
     }
-    switcher_container.addSubview(&switcher_field);
+    switcher_input_box.addSubview(&switcher_field);
 
-    let switcher_divider = make_custom_box(
-        mtm,
-        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(SWITCHER_WIDTH, 1.0)),
-    );
-    switcher_divider.setBorderWidth(0.0);
-    switcher_divider.setFillColor(&NSColor::separatorColor().colorWithAlphaComponent(0.45));
-    switcher_container.addSubview(&switcher_divider);
+    let switcher_divider = make_hairline(mtm, &p.rule_strong);
+    switcher_input_box.addSubview(&switcher_divider);
+    switcher_container.addSubview(&switcher_input_box);
 
     let switcher_list = NSView::initWithFrame(
         mtm.alloc(),
-        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(SWITCHER_WIDTH, 0.0)),
+        NSRect::new(NSPoint::new(1.0, 1.0), NSSize::new(SWITCHER_WIDTH - 2.0, 0.0)),
     );
     switcher_container.addSubview(&switcher_list);
 
@@ -2406,22 +3282,42 @@ fn build_ui(mtm: MainThreadMarker, delegate: &WindowDelegateHandler) -> UiHandle
         window,
         root_view,
         top_bar,
+        div_left_1,
         back_btn,
+        div_left_2,
         forward_btn,
+        div_left_3,
+        brand_btn,
+        div_left_4,
         omnibar_box,
         omnibar,
-        shield_btn,
         status_pill,
         status_label,
+        div_right_1,
+        shield_btn,
+        div_right_2,
+        theme_btn,
         progress_bar,
         top_separator,
         tab_strip,
         tab_strip_separator,
         web_container,
         find_bar,
+        find_prefix,
         find_field,
+        find_div_1,
+        find_prev_btn,
+        find_div_2,
+        find_next_btn,
+        find_div_3,
+        find_close_btn,
         switcher_container,
-        switcher_blur,
+        switcher_header,
+        switcher_title,
+        switcher_esc,
+        switcher_header_rule,
+        switcher_input_box,
+        switcher_prompt,
         switcher_field,
         switcher_divider,
         switcher_list,
@@ -2433,59 +3329,49 @@ fn make_custom_box(mtm: MainThreadMarker, frame: NSRect) -> Retained<NSBox> {
     b.setBoxType(NSBoxType::Custom);
     b.setTitlePosition(NSTitlePosition::NoTitle);
     b.setContentViewMargins(NSSize::new(0.0, 0.0));
+    b.setCornerRadius(0.0);
     b
 }
 
-fn make_nav_button(
+fn make_hairline(mtm: MainThreadMarker, color: &NSColor) -> Retained<NSBox> {
+    let b = make_custom_box(mtm, NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0)));
+    b.setBorderWidth(0.0);
+    b.setFillColor(color);
+    b
+}
+
+fn make_flat_button(
     mtm: MainThreadMarker,
-    title: &str,
     tooltip: &str,
     delegate: &WindowDelegateHandler,
     action: Sel,
 ) -> Retained<NSButton> {
     let btn = unsafe {
         NSButton::buttonWithTitle_target_action(
-            &NSString::from_str(title),
+            &NSString::from_str(""),
             Some(delegate),
             Some(action),
             mtm,
         )
     };
     btn.setBordered(false);
-    btn.setFont(Some(&NSFont::systemFontOfSize_weight(16.0, unsafe {
-        NSFontWeightSemibold
-    })));
-    btn.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
     btn.setToolTip(Some(&NSString::from_str(tooltip)));
     btn
 }
 
-fn make_label(
+fn make_attributed_label(
     mtm: MainThreadMarker,
-    text: &str,
+    text: &objc2_foundation::NSAttributedString,
     frame: NSRect,
-    size: f64,
-    weight: f64,
-    color: &NSColor,
 ) -> Retained<NSTextField> {
-    let lbl = NSTextField::textFieldWithString(&NSString::from_str(text), mtm);
+    let lbl = NSTextField::textFieldWithString(&NSString::from_str(""), mtm);
     lbl.setEditable(false);
     lbl.setSelectable(false);
     lbl.setBordered(false);
     lbl.setBezeled(false);
     lbl.setDrawsBackground(false);
     lbl.setUsesSingleLineMode(true);
-    lbl.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    lbl.setFont(Some(&NSFont::systemFontOfSize_weight(size, weight)));
-    lbl.setTextColor(Some(color));
+    lbl.setAttributedStringValue(text);
     lbl.setFrame(frame);
     lbl
-}
-
-fn make_italic_font(size: f64) -> Retained<NSFont> {
-    let base = NSFont::systemFontOfSize(size);
-    let desc = base
-        .fontDescriptor()
-        .fontDescriptorWithSymbolicTraits(NSFontDescriptorSymbolicTraits::TraitItalic);
-    NSFont::fontWithDescriptor_size(&desc, size).unwrap_or(base)
 }

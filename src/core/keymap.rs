@@ -23,6 +23,8 @@ pub enum Command {
     ToggleShield,
     ToggleChrome,
     ToggleDevTools,
+    ToggleTheme,
+    OpenSystemLedger,
     Escape,
 }
 
@@ -30,6 +32,8 @@ pub enum Command {
 pub const PALETTE_COMMANDS: &[Command] = &[
     Command::SuspendInactiveTabs,
     Command::ToggleShield,
+    Command::ToggleTheme,
+    Command::OpenSystemLedger,
     Command::ToggleChrome,
     Command::NewPrivateTab,
     Command::ToggleDevTools,
@@ -63,6 +67,8 @@ impl Command {
             Self::ToggleShield => "Toggle Shield",
             Self::ToggleChrome => "Toggle Zen Mode",
             Self::ToggleDevTools => "Toggle Web Inspector",
+            Self::ToggleTheme => "Toggle Parchment / Obsidian Theme",
+            Self::OpenSystemLedger => "Open System Ledger",
             Self::Escape => "Dismiss",
         }
     }
@@ -91,6 +97,8 @@ impl Command {
             Self::ToggleShield => "⇧⌘S",
             Self::ToggleChrome => "⇧⌘B",
             Self::ToggleDevTools => "⌥⌘I",
+            Self::ToggleTheme => "⇧⌘D",
+            Self::OpenSystemLedger => "⇧⌘Y",
             Self::Escape => "⎋",
         }
     }
@@ -103,6 +111,12 @@ mod tests {
     #[test]
     fn palette_commands_have_labels_and_shortcuts() {
         assert!(!PALETTE_COMMANDS.is_empty());
+        assert!(PALETTE_COMMANDS.contains(&Command::ToggleTheme));
+        assert!(PALETTE_COMMANDS.contains(&Command::OpenSystemLedger));
+        assert_eq!(Command::ToggleTheme.label(), "Toggle Parchment / Obsidian Theme");
+        assert_eq!(Command::ToggleTheme.shortcut_hint(), "⇧⌘D");
+        assert_eq!(Command::OpenSystemLedger.label(), "Open System Ledger");
+        assert_eq!(Command::OpenSystemLedger.shortcut_hint(), "⇧⌘Y");
         for &cmd in PALETTE_COMMANDS {
             assert!(!cmd.label().is_empty());
             assert!(!cmd.shortcut_hint().is_empty());
