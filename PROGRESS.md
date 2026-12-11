@@ -8,7 +8,7 @@
 - **Paths & Repo:** `https://github.com/hsiang086/DrieIce`, installed at `/Applications/DrieIce.app`, data under `~/.config/drieice/{config,history,session}.json` and `blocklist.txt`.
 
 ## Key Files
-- `Cargo.toml`, `.gitignore`, `.antigravityignore`, `README.md` — Manifest (`0.2.1`), hygiene, docs.
+- `Cargo.toml`, `.gitignore`, `.antigravityignore`, `README.md`, `ROADMAP.md` — Manifest (`0.2.1`), hygiene, docs, and `v0.1.0`–`v1.0.0` roadmap.
 - `src/core/{mod,config,omnibar,tabs,blocker,keymap,updater,history,session}.rs` — Pure-Rust browser core (35/35 lib tests).
 - `src/platform/macos/{mod,app,window,theme,scheme_handler,webview,downloads,blocker_bridge,memory,updater_bridge}.rs` — Multi-window editorial AppKit shell & WebKit/Downloads/Updater engine (11 bin tests).
 - `public/{newtab.html,system.html,styles/editorial.css,assets/art/*,assets/fonts/*}` — Offline editorial folios with live Downloads & History ledgers.

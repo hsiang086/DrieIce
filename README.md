@@ -102,3 +102,9 @@ ditto target/release/DrieIce.app /Applications/DrieIce.app
 
 - **Artwork (CC0 1.0 Public Domain, The Metropolitan Museum of Art Open Access)**: Albrecht Dürer (*Melencolia I*, 1514; *The Celestial Map: Northern Hemisphere*, 1515), Giovanni Battista Piranesi (*Carceri d'Invenzione*, Plate XV, 1761), and Wenzel Jamnitzer (*Perspectiva Corporum Regularium*, 1568).
 - **Fonts (SIL Open Font License 1.1)**: Instrument Serif, JetBrains Mono, and Inter.
+
+---
+
+## Roadmap
+
+See [ROADMAP.md](ROADMAP.md) for shipped milestones (`v0.1.0`–`v0.2.0`), upcoming releases (`v0.3.0`–`v1.0.0`), and permanent non-goals.
