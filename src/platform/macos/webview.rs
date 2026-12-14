@@ -35,7 +35,8 @@ const SCRIPT_HANDLER_NAME: &str = "drieice";
 const SCRIPT_CLIENT_HANDLER_NAME: &str = "drieiceClient";
 const INTERNAL_SCHEME: &str = "drieice";
 const READER_HOST: &str = "reader";
-const FULLSCREEN_EXIT_TIMEOUT_SECS: f64 = 0.35;
+const FULLSCREEN_EXIT_TIMEOUT_SECS: f64 = 1.2;
+const FULLSCREEN_EXIT_SETTLE_DELAY_SECS: f64 = 0.05;
 
 type OnceCallback = Box<dyn FnOnce()>;
 
@@ -244,6 +245,7 @@ struct WebViewBridgeIvars {
     in_fullscreen: Cell<bool>,
     muted: Cell<bool>,
     fullscreen_exit_waiters: RefCell<Vec<FullscreenWaiter>>,
+    fullscreen_settle_timers: RefCell<Vec<Retained<NSTimer>>>,
     last_failed_url: RefCell<Option<String>>,
 }
 
@@ -845,6 +847,7 @@ impl WebViewBridge {
             in_fullscreen: Cell::new(false),
             muted: Cell::new(false),
             fullscreen_exit_waiters: RefCell::new(Vec::new()),
+            fullscreen_settle_timers: RefCell::new(Vec::new()),
             last_failed_url: RefCell::new(None),
         });
         // SAFETY: Standard `-[NSObject init]` on allocated `WebViewBridge`.
@@ -855,6 +858,10 @@ impl WebViewBridge {
         if self.ivars().active.get() {
             (self.ivars().on_event)(self.ivars().tab_id, event);
         }
+    }
+
+    fn is_active(&self) -> bool {
+        self.ivars().active.get()
     }
 
     fn deactivate(&self) {
@@ -887,10 +894,21 @@ impl WebViewBridge {
         }
     }
 
+    fn push_fullscreen_settle_timer(&self, timer: Retained<NSTimer>) {
+        let mut timers = self.ivars().fullscreen_settle_timers.borrow_mut();
+        timers.retain(|t| t.isValid());
+        timers.push(timer);
+    }
+
     fn cancel_fullscreen_waiters(&self) {
         let waiters = std::mem::take(&mut *self.ivars().fullscreen_exit_waiters.borrow_mut());
+        let settle_timers =
+            std::mem::take(&mut *self.ivars().fullscreen_settle_timers.borrow_mut());
         for waiter in waiters {
             waiter.fallback_timer.invalidate();
+        }
+        for timer in settle_timers {
+            timer.invalidate();
         }
     }
 
@@ -962,7 +980,7 @@ pub struct WebViewHost {
     bridge: Retained<WebViewBridge>,
     developer_extras_enabled: Cell<bool>,
     muted: Cell<bool>,
-    torn_down: bool,
+    torn_down: Cell<bool>,
 }
 
 impl WebViewHost {
@@ -1056,7 +1074,7 @@ impl WebViewHost {
             bridge,
             developer_extras_enabled: Cell::new(false),
             muted: Cell::new(false),
-            torn_down: false,
+            torn_down: Cell::new(false),
         }
     }
 
@@ -1067,7 +1085,7 @@ impl WebViewHost {
     /// Returns `true` when this `WKWebView` is entering, actively in, or exiting
     /// HTML5 Element Fullscreen (where WebKit presents its fullscreen window/backdrop).
     pub fn is_in_fullscreen(&self) -> bool {
-        if self.torn_down {
+        if self.torn_down.get() {
             return false;
         }
         // SAFETY: Reading `WKWebView.fullscreenState` on the main thread.
@@ -1079,10 +1097,13 @@ impl WebViewHost {
     /// - If not in fullscreen, invokes `on_done()` **synchronously with zero delay**.
     /// - If in fullscreen, triggers DOM/video fullscreen exit AND
     ///   `closeAllMediaPresentationsWithCompletionHandler:`, waits for WebKit's
-    ///   `fullscreenState` KVO transition to `NotInFullscreen` (backed by a 350ms
-    ///   `NSTimer` safety fallback), and guarantees `on_done` runs **exactly once**.
+    ///   `fullscreenState` KVO transition to `NotInFullscreen` (backed by a 1.2s
+    ///   `NSTimer` safety fallback), defers the post-KVO handoff by one short
+    ///   runloop turn (`50ms`) so WebKit finishes `[CATransaction commit]` and
+    ///   `_webViewPlaceholder` teardown cleanly, and guarantees `on_done` runs
+    ///   **exactly once**.
     pub fn exit_fullscreen_then(&self, on_done: impl FnOnce() + 'static) {
-        if self.torn_down || !self.is_in_fullscreen() {
+        if self.torn_down.get() || !self.is_in_fullscreen() {
             on_done();
             return;
         }
@@ -1091,23 +1112,46 @@ impl WebViewHost {
         let fired = Rc::new(Cell::new(false));
         let callback: Rc<RefCell<Option<OnceCallback>>> =
             Rc::new(RefCell::new(Some(Box::new(on_done))));
+        let weak_bridge = Weak::from_retained(&self.bridge);
 
-        let make_trigger = || {
+        let make_trigger = |defer_settle: bool| {
             let fired = Rc::clone(&fired);
             let callback = Rc::clone(&callback);
+            let weak_bridge = weak_bridge.clone();
             move || {
+                let Some(bridge) = weak_bridge.load().filter(|b| b.is_active()) else {
+                    return;
+                };
                 if fired.replace(true) {
                     return;
                 }
                 if let Some(cb) = callback.borrow_mut().take() {
-                    cb();
+                    if defer_settle {
+                        // WebKit fires `fullscreenState` KVO to `NotInFullscreen` synchronously
+                        // inside its exit `CATransaction` before removing `_webViewPlaceholder`.
+                        // Yield one short runloop turn so WebKit finishes committing and tearing
+                        // down its placeholder before the caller switches or hides the tab.
+                        let weak_bridge_cb = weak_bridge.clone();
+                        let timer = OneShotTimerTarget::schedule(
+                            mtm,
+                            FULLSCREEN_EXIT_SETTLE_DELAY_SECS,
+                            move || {
+                                if weak_bridge_cb.load().is_some_and(|b| b.is_active()) {
+                                    cb();
+                                }
+                            },
+                        );
+                        bridge.push_fullscreen_settle_timer(timer);
+                    } else {
+                        cb();
+                    }
                 }
             }
         };
 
-        let trigger_kvo = make_trigger();
-        let trigger_media = make_trigger();
-        let trigger_timeout = make_trigger();
+        let trigger_kvo = make_trigger(true);
+        let trigger_media = make_trigger(true);
+        let trigger_timeout = make_trigger(false);
 
         let fallback_timer = OneShotTimerTarget::schedule(
             mtm,
@@ -1124,14 +1168,18 @@ impl WebViewHost {
         // 2. Also close any native media/PiP fullscreen presentation. Only fire early
         //    if WebKit has already reached `NotInFullscreen`; otherwise let KVO finish.
         let weak_wv = Weak::from_retained(&self.web_view);
+        let weak_bridge_media = weak_bridge;
         let completion = RcBlock::new(move || {
+            if !weak_bridge_media.load().is_some_and(|b| b.is_active()) {
+                return;
+            }
             let exited = weak_wv
                 .load()
                 .map(|wv| {
                     // SAFETY: Reading `WKWebView.fullscreenState` on the main thread.
                     unsafe { wv.fullscreenState() == WKFullscreenState::NotInFullscreen }
                 })
-                .unwrap_or(true);
+                .unwrap_or(false);
             if exited {
                 trigger_media();
             }
@@ -1159,7 +1207,7 @@ impl WebViewHost {
 
     /// Evaluates JavaScript in the page's main world (used for live theme/state sync on `drieice://` folios).
     pub fn evaluate_js(&self, script: &str) {
-        if self.torn_down {
+        if self.torn_down.get() {
             return;
         }
         let ns_script = NSString::from_str(script);
@@ -1174,7 +1222,7 @@ impl WebViewHost {
     /// untrusted page scripts cannot tamper with or observe DrieIce helpers (Reader Mode,
     /// Link Hints, DOM mute fallback).
     pub fn evaluate_js_in_client_world(&self, script: &str) {
-        if self.torn_down {
+        if self.torn_down.get() {
             return;
         }
         let mtm = self.web_view.mtm();
@@ -1194,7 +1242,7 @@ impl WebViewHost {
 
     /// Loads an HTML document directly with a custom `base_url` (e.g. `drieice://reader`).
     pub fn load_html_string(&self, html: &str, base_url: &str) {
-        if self.torn_down {
+        if self.torn_down.get() {
             return;
         }
         self.bridge.clear_last_failed_url();
@@ -1215,7 +1263,7 @@ impl WebViewHost {
     /// Queries WebKit for whether this web view currently has active media playback
     /// (`WKMediaPlaybackState::Playing`), invoking `on_result` on the main thread.
     pub fn request_media_playback_state(&self, on_result: impl FnOnce(bool) + 'static) {
-        if self.torn_down {
+        if self.torn_down.get() {
             on_result(false);
             return;
         }
@@ -1247,7 +1295,7 @@ impl WebViewHost {
     pub fn set_muted(&self, muted: bool) {
         self.muted.set(muted);
         self.bridge.set_muted(muted);
-        if self.torn_down {
+        if self.torn_down.get() {
             return;
         }
 
@@ -1432,12 +1480,12 @@ impl WebViewHost {
     /// Explicitly unregisters all KVO observers, removes the `WKScriptMessageHandler`,
     /// exits any active fullscreen/media presentations, clears delegates, stops loading,
     /// and removes the `WKWebView` from its superview. Idempotent and also enforced by `Drop`.
-    pub fn teardown(&mut self) {
-        if self.torn_down {
+    pub fn teardown(&self) {
+        if self.torn_down.get() {
             return;
         }
         let was_fullscreen = self.is_in_fullscreen();
-        self.torn_down = true;
+        self.torn_down.set(true);
         self.bridge.deactivate();
         self.bridge.cancel_fullscreen_waiters();
 

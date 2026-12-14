@@ -54,6 +54,7 @@ const MEDIA_POLL_INTERVAL_SECS: f64 = 3.0;
 const SWEEP_EVERY_N_TICKS: u32 = 5;
 const STATUS_TOAST_SECS: f64 = 2.8;
 const STARTUP_UPDATE_DELAY_SECS: f64 = 3.0;
+const FULLSCREEN_EXIT_LAYOUT_DELAY_SECS: f64 = 0.08;
 
 const DEFAULT_WIN_WIDTH: f64 = 1240.0;
 const DEFAULT_WIN_HEIGHT: f64 = 820.0;
@@ -108,7 +109,7 @@ pub struct SharedServices {
 }
 
 enum LiveOrSuspendedTab {
-    Live(Rc<RefCell<WebViewHost>>),
+    Live(Rc<WebViewHost>),
     Suspended {
         interaction_state: Option<Retained<AnyObject>>,
     },
@@ -320,7 +321,7 @@ struct UiHandles {
 struct BrowserState {
     tab_manager: TabManager,
     tabs: HashMap<TabId, LiveOrSuspendedTab>,
-    reader_hosts: HashMap<TabId, Rc<RefCell<WebViewHost>>>,
+    reader_hosts: HashMap<TabId, Rc<WebViewHost>>,
     hints_active_tab: Option<TabId>,
     sweeper: Option<MemorySweeper>,
     sweep_tick_count: u32,
@@ -329,6 +330,7 @@ struct BrowserState {
     startup_update_timer: Option<Retained<NSTimer>>,
     key_monitor: Option<Retained<AnyObject>>,
     status_timer: Option<Retained<NSTimer>>,
+    fullscreen_exit_layout_timer: Option<Retained<NSTimer>>,
     status_toast: Option<String>,
 
     zen_mode: bool,
@@ -714,6 +716,7 @@ impl BrowserWindowController {
                 startup_update_timer: None,
                 key_monitor: None,
                 status_timer: None,
+                fullscreen_exit_layout_timer: None,
                 status_toast: None,
                 zen_mode: false,
                 zen_omnibar_temp: false,
@@ -761,6 +764,7 @@ impl BrowserWindowController {
         }
 
         controller.layout_views();
+        controller.bring_overlays_to_front();
         controller.rebuild_tab_strip();
         controller.sync_chrome_for_active_tab();
 
@@ -925,7 +929,7 @@ impl BrowserWindowController {
                 .tabs
                 .insert(active_id, LiveOrSuspendedTab::Live(host.clone()));
             if !url.trim().is_empty() && !url.eq_ignore_ascii_case("about:blank") {
-                host.borrow().load_url(&url);
+                host.load_url(&url);
             }
 
             if let Some((comp_id, comp_url, comp_shield)) = companion_tab_info {
@@ -935,7 +939,7 @@ impl BrowserWindowController {
                     .tabs
                     .insert(comp_id, LiveOrSuspendedTab::Live(comp_host.clone()));
                 if !comp_url.trim().is_empty() && !comp_url.eq_ignore_ascii_case("about:blank") {
-                    comp_host.borrow().load_url(&comp_url);
+                    comp_host.load_url(&comp_url);
                 }
             }
 
@@ -949,7 +953,15 @@ impl BrowserWindowController {
 
     /// Tears down timers, event monitors, delegates, and all live `WebViewHost` instances cleanly.
     pub fn teardown(&self) {
-        let (sweeper, updater, startup_timer, key_monitor, status_timer, live_hosts) = {
+        let (
+            sweeper,
+            updater,
+            startup_timer,
+            key_monitor,
+            status_timer,
+            fs_layout_timer,
+            live_hosts,
+        ) = {
             let mut st = self.state.borrow_mut();
             if st.is_torn_down {
                 return;
@@ -975,6 +987,7 @@ impl BrowserWindowController {
             let startup_timer = st.startup_update_timer.take();
             let key_monitor = st.key_monitor.take();
             let status_timer = st.status_timer.take();
+            let fs_layout_timer = st.fullscreen_exit_layout_timer.take();
             let mut live_hosts = Vec::new();
             for (_, tab) in st.tabs.drain() {
                 if let LiveOrSuspendedTab::Live(host) = tab {
@@ -993,6 +1006,7 @@ impl BrowserWindowController {
                 startup_timer,
                 key_monitor,
                 status_timer,
+                fs_layout_timer,
                 live_hosts,
             )
         };
@@ -1009,6 +1023,9 @@ impl BrowserWindowController {
         if let Some(timer) = status_timer {
             timer.invalidate();
         }
+        if let Some(timer) = fs_layout_timer {
+            timer.invalidate();
+        }
         if let Some(monitor) = key_monitor {
             unsafe {
                 NSEvent::removeMonitor(&monitor);
@@ -1023,7 +1040,7 @@ impl BrowserWindowController {
         }
 
         for host in live_hosts {
-            host.borrow_mut().teardown();
+            host.teardown();
         }
 
         (self.services.on_window_closed)(self.window_key());
@@ -1036,7 +1053,7 @@ impl BrowserWindowController {
         if self.state.borrow().is_torn_down {
             return;
         }
-        let visible_hosts: Vec<Rc<RefCell<WebViewHost>>> = {
+        let visible_hosts: Vec<Rc<WebViewHost>> = {
             let st = self.state.borrow();
             let mut ids = Vec::with_capacity(2);
             if let Some(split) = st.tab_manager.split_state() {
@@ -1057,10 +1074,10 @@ impl BrowserWindowController {
             hosts
         };
         for host in visible_hosts {
-            let in_fullscreen = host.borrow().is_in_fullscreen();
+            let in_fullscreen = host.is_in_fullscreen();
             if in_fullscreen {
                 let weak = Rc::downgrade(self);
-                host.borrow().exit_fullscreen_then(move || {
+                host.exit_fullscreen_then(move || {
                     if let Some(ctrl) = weak.upgrade() {
                         if !ctrl.state.borrow().is_torn_down {
                             ctrl.layout_views();
@@ -1211,22 +1228,22 @@ impl BrowserWindowController {
             }
             Command::Back => {
                 if let Some(host) = self.active_live_host() {
-                    host.borrow().go_back();
+                    host.go_back();
                 }
             }
             Command::Forward => {
                 if let Some(host) = self.active_live_host() {
-                    host.borrow().go_forward();
+                    host.go_forward();
                 }
             }
             Command::Reload => {
                 if let Some(host) = self.active_live_host() {
-                    host.borrow().reload();
+                    host.reload();
                 }
             }
             Command::ReloadFromOrigin => {
                 if let Some(host) = self.active_live_host() {
-                    host.borrow().reload_from_origin();
+                    host.reload_from_origin();
                 }
             }
             Command::FindInPage => {
@@ -1248,23 +1265,23 @@ impl BrowserWindowController {
             }
             Command::ZoomIn => {
                 if let Some(host) = self.active_visible_host() {
-                    let cur = host.borrow().page_zoom();
+                    let cur = host.page_zoom();
                     let next = (cur + ZOOM_STEP).min(ZOOM_MAX);
-                    host.borrow().set_page_zoom(next);
+                    host.set_page_zoom(next);
                     self.show_status_toast(format!("ZOOM {}%", (next * 100.0).round() as i32));
                 }
             }
             Command::ZoomOut => {
                 if let Some(host) = self.active_visible_host() {
-                    let cur = host.borrow().page_zoom();
+                    let cur = host.page_zoom();
                     let next = (cur - ZOOM_STEP).max(ZOOM_MIN);
-                    host.borrow().set_page_zoom(next);
+                    host.set_page_zoom(next);
                     self.show_status_toast(format!("ZOOM {}%", (next * 100.0).round() as i32));
                 }
             }
             Command::ZoomReset => {
                 if let Some(host) = self.active_visible_host() {
-                    host.borrow().set_page_zoom(1.0);
+                    host.set_page_zoom(1.0);
                     self.show_status_toast("ZOOM 100%".to_string());
                 }
             }
@@ -1281,8 +1298,8 @@ impl BrowserWindowController {
             }
             Command::ToggleDevTools => {
                 if let Some(host) = self.active_live_host() {
-                    let next = !host.borrow().developer_extras();
-                    host.borrow().set_developer_extras(next);
+                    let next = !host.developer_extras();
+                    host.set_developer_extras(next);
                     let msg = if next {
                         "INSPECTOR ON"
                     } else {
@@ -1459,7 +1476,7 @@ impl BrowserWindowController {
                             let script_path = resolve_public_dir().join("scripts/reader.js");
                             match fs::read_to_string(&script_path) {
                                 Ok(script) => {
-                                    host.borrow().evaluate_js_in_client_world(&script);
+                                    host.evaluate_js_in_client_world(&script);
                                 }
                                 Err(_) => {
                                     ctrl.show_status_toast("READER UNAVAILABLE".to_string());
@@ -1488,7 +1505,7 @@ impl BrowserWindowController {
                         let combined = format!(
                             "{script}\n; window.__drieiceHints && window.__drieiceHints.toggle(\"{theme}\");"
                         );
-                        host.borrow().evaluate_js_in_client_world(&combined);
+                        host.evaluate_js_in_client_world(&combined);
                     }
                 });
             }
@@ -1552,8 +1569,8 @@ impl BrowserWindowController {
                                 SplitPane::Left,
                             );
                             ctrl.sync_visible_webviews();
-                            ctrl.bring_overlays_to_front();
                             ctrl.layout_views();
+                            ctrl.bring_overlays_to_front();
                             ctrl.sync_chrome_for_active_tab();
                             ctrl.rebuild_tab_strip();
                             ctrl.persist_session();
@@ -1573,8 +1590,8 @@ impl BrowserWindowController {
                                 SplitPane::Right,
                             );
                             ctrl.sync_visible_webviews();
-                            ctrl.bring_overlays_to_front();
                             ctrl.layout_views();
+                            ctrl.bring_overlays_to_front();
                             ctrl.sync_chrome_for_active_tab();
                             ctrl.rebuild_tab_strip();
                             ctrl.persist_session();
@@ -2036,7 +2053,7 @@ impl BrowserWindowController {
         );
         self.eval_js_on_internal_tabs(&script);
 
-        let reader_hosts: Vec<Rc<RefCell<WebViewHost>>> = {
+        let reader_hosts: Vec<Rc<WebViewHost>> = {
             let st = self.state.borrow();
             if st.is_torn_down {
                 return;
@@ -2044,7 +2061,7 @@ impl BrowserWindowController {
             st.reader_hosts.values().cloned().collect()
         };
         for host in reader_hosts {
-            host.borrow().evaluate_js(&script);
+            host.evaluate_js(&script);
         }
     }
 
@@ -2055,7 +2072,7 @@ impl BrowserWindowController {
     }
 
     fn eval_js_on_internal_tabs(&self, script: &str) {
-        let internal_hosts: Vec<Rc<RefCell<WebViewHost>>> = {
+        let internal_hosts: Vec<Rc<WebViewHost>> = {
             let st = self.state.borrow();
             if st.is_torn_down {
                 return;
@@ -2072,7 +2089,7 @@ impl BrowserWindowController {
         };
 
         for host in internal_hosts {
-            host.borrow().evaluate_js(script);
+            host.evaluate_js(script);
         }
     }
 
@@ -2512,7 +2529,7 @@ impl BrowserWindowController {
     }
 
     fn poll_media_playback_states(self: &Rc<Self>) {
-        let live_tabs: Vec<(TabId, Rc<RefCell<WebViewHost>>)> = {
+        let live_tabs: Vec<(TabId, Rc<WebViewHost>)> = {
             let st = self.state.borrow();
             if st.is_torn_down {
                 return;
@@ -2527,8 +2544,11 @@ impl BrowserWindowController {
         };
 
         for (tab_id, host) in live_tabs {
+            if host.is_in_fullscreen() {
+                continue;
+            }
             let weak = Rc::downgrade(self);
-            host.borrow().request_media_playback_state(move |playing| {
+            host.request_media_playback_state(move |playing| {
                 let Some(ctrl) = weak.upgrade() else {
                     return;
                 };
@@ -2550,7 +2570,7 @@ impl BrowserWindowController {
     }
 
     pub fn on_content_rules_ready(&self, rule_list: Retained<WKContentRuleList>) {
-        let hosts_to_attach: Vec<Rc<RefCell<WebViewHost>>> = {
+        let hosts_to_attach: Vec<Rc<WebViewHost>> = {
             let st = self.state.borrow();
             if st.is_torn_down {
                 return;
@@ -2567,7 +2587,7 @@ impl BrowserWindowController {
         };
 
         for host in hosts_to_attach {
-            host.borrow().set_content_rule_list(Some(&rule_list));
+            host.set_content_rule_list(Some(&rule_list));
         }
         self.notify_internal_pages_state_changed();
     }
@@ -2577,7 +2597,7 @@ impl BrowserWindowController {
         tab_id: TabId,
         ephemeral: bool,
         shield_enabled: bool,
-    ) -> Rc<RefCell<WebViewHost>> {
+    ) -> Rc<WebViewHost> {
         let rule_list = if shield_enabled {
             self.services.rule_list.borrow().clone()
         } else {
@@ -2606,10 +2626,10 @@ impl BrowserWindowController {
         );
         self.ui.web_container.addSubview(web_view);
 
-        Rc::new(RefCell::new(host))
+        Rc::new(host)
     }
 
-    fn create_reader_webview(self: &Rc<Self>, tab_id: TabId) -> Rc<RefCell<WebViewHost>> {
+    fn create_reader_webview(self: &Rc<Self>, tab_id: TabId) -> Rc<WebViewHost> {
         let weak = Rc::downgrade(self);
         let host = WebViewHost::new(
             self.mtm,
@@ -2632,7 +2652,7 @@ impl BrowserWindowController {
         );
         self.ui.web_container.addSubview(web_view);
 
-        Rc::new(RefCell::new(host))
+        Rc::new(host)
     }
 
     fn navigate_active_tab(self: &Rc<Self>, url: &str) {
@@ -2661,7 +2681,7 @@ impl BrowserWindowController {
                 }
                 st.tab_manager.active_id() == Some(id)
             };
-            host.borrow().load_url(url);
+            host.load_url(url);
             if is_active {
                 self.sync_omnibar_text();
                 self.focus_active_webview();
@@ -2698,17 +2718,17 @@ impl BrowserWindowController {
         };
 
         self.sync_visible_webviews();
-        if is_now_visible {
-            self.bring_overlays_to_front();
-        }
 
         if !url.trim().is_empty() && !url.eq_ignore_ascii_case("about:blank") {
-            host.borrow().load_url(url);
+            host.load_url(url);
         }
 
         self.run_memory_sweep();
         self.persist_session();
         self.layout_views();
+        if is_now_visible {
+            self.bring_overlays_to_front();
+        }
         self.rebuild_tab_strip();
         self.sync_chrome_for_active_tab();
         self.notify_internal_pages_state_changed();
@@ -2741,10 +2761,10 @@ impl BrowserWindowController {
         }
 
         self.sync_visible_webviews();
-        self.bring_overlays_to_front();
         self.run_memory_sweep();
         self.persist_session();
         self.layout_views();
+        self.bring_overlays_to_front();
         self.rebuild_tab_strip();
         self.sync_chrome_for_active_tab();
         self.notify_internal_pages_state_changed();
@@ -2776,7 +2796,7 @@ impl BrowserWindowController {
 
         let host = self.create_live_webview(id, is_ephemeral, is_shield_enabled);
         if is_muted {
-            host.borrow().set_muted(true);
+            host.set_muted(true);
         }
         self.state
             .borrow_mut()
@@ -2784,9 +2804,9 @@ impl BrowserWindowController {
             .insert(id, LiveOrSuspendedTab::Live(host.clone()));
 
         if let Some(interaction_state) = saved_state {
-            host.borrow().restore_interaction_state(&interaction_state);
+            host.restore_interaction_state(&interaction_state);
         } else if !tab_url.trim().is_empty() && !tab_url.eq_ignore_ascii_case("about:blank") {
-            host.borrow().load_url(&tab_url);
+            host.load_url(&tab_url);
         }
     }
 
@@ -2807,10 +2827,10 @@ impl BrowserWindowController {
         };
 
         if let Some(reader_host) = removed_reader {
-            reader_host.borrow_mut().teardown();
+            reader_host.teardown();
         }
         if let Some(LiveOrSuspendedTab::Live(host)) = removed_tab {
-            host.borrow_mut().teardown();
+            host.teardown();
         }
 
         if is_empty {
@@ -2829,9 +2849,9 @@ impl BrowserWindowController {
         }
 
         self.sync_visible_webviews();
-        self.bring_overlays_to_front();
         self.persist_session();
         self.layout_views();
+        self.bring_overlays_to_front();
         self.rebuild_tab_strip();
         self.sync_chrome_for_active_tab();
         self.notify_internal_pages_state_changed();
@@ -2859,14 +2879,14 @@ impl BrowserWindowController {
             .insert(rec.id, LiveOrSuspendedTab::Live(host.clone()));
 
         if !rec.url.trim().is_empty() && !rec.url.eq_ignore_ascii_case("about:blank") {
-            host.borrow().load_url(&rec.url);
+            host.load_url(&rec.url);
         }
 
         self.sync_visible_webviews();
-        self.bring_overlays_to_front();
         self.run_memory_sweep();
         self.persist_session();
         self.layout_views();
+        self.bring_overlays_to_front();
         self.rebuild_tab_strip();
         self.sync_chrome_for_active_tab();
         self.notify_internal_pages_state_changed();
@@ -2907,12 +2927,12 @@ impl BrowserWindowController {
             };
 
             if let Some(reader) = reader_host {
-                reader.borrow_mut().teardown();
+                reader.teardown();
             }
 
             if let Some(host) = live_host {
-                let interaction_state = host.borrow().snapshot_interaction_state();
-                host.borrow_mut().teardown();
+                let interaction_state = host.snapshot_interaction_state();
+                host.teardown();
                 drop(host);
 
                 let mut st = self.state.borrow_mut();
@@ -2927,7 +2947,7 @@ impl BrowserWindowController {
     }
 
     fn run_memory_sweep(self: &Rc<Self>) {
-        let candidates: Vec<(TabId, Rc<RefCell<WebViewHost>>)> = {
+        let candidates: Vec<(TabId, Rc<WebViewHost>)> = {
             let st = self.state.borrow();
             if st.is_torn_down {
                 return;
@@ -2947,7 +2967,7 @@ impl BrowserWindowController {
 
         for (tab_id, host) in candidates {
             let weak = Rc::downgrade(self);
-            host.borrow().request_media_playback_state(move |playing| {
+            host.request_media_playback_state(move |playing| {
                 let Some(ctrl) = weak.upgrade() else {
                     return;
                 };
@@ -3018,9 +3038,8 @@ impl BrowserWindowController {
         };
 
         if let Some(host) = host {
-            host.borrow()
-                .set_content_rule_list(if enabled { rules.as_deref() } else { None });
-            host.borrow().reload();
+            host.set_content_rule_list(if enabled { rules.as_deref() } else { None });
+            host.reload();
         }
 
         self.persist_session();
@@ -3159,9 +3178,10 @@ impl BrowserWindowController {
                 }
             }
             WebViewEvent::FullscreenChanged(in_fullscreen) => {
-                if !in_fullscreen {
-                    self.layout_views();
-                    self.bring_overlays_to_front();
+                if in_fullscreen {
+                    self.cancel_post_fullscreen_layout();
+                } else {
+                    self.schedule_post_fullscreen_layout();
                 }
             }
             WebViewEvent::NavigationCommitted { url, title } => {
@@ -3225,12 +3245,70 @@ impl BrowserWindowController {
                     self.open_tab(&url, ephemeral, !background);
                 }
             }
-            WebViewEvent::FullscreenChanged(false) => {
-                self.layout_views();
-                self.bring_overlays_to_front();
+            WebViewEvent::FullscreenChanged(in_fullscreen) => {
+                if in_fullscreen {
+                    self.cancel_post_fullscreen_layout();
+                } else {
+                    self.schedule_post_fullscreen_layout();
+                }
             }
             _ => {}
         }
+    }
+
+    fn cancel_post_fullscreen_layout(&self) {
+        let prev_timer = self
+            .state
+            .borrow_mut()
+            .fullscreen_exit_layout_timer
+            .take();
+        if let Some(t) = prev_timer {
+            t.invalidate();
+        }
+    }
+
+    /// Defers post-fullscreen layout and visible-overlay reconciliation out of WebKit's
+    /// synchronous `fullscreenState` KVO callback so `[CATransaction commit]`,
+    /// `updateRenderingWithForcedRepaint`, and `_webViewPlaceholder` teardown finish
+    /// undisturbed.
+    fn schedule_post_fullscreen_layout(self: &Rc<Self>) {
+        let prev_timer = {
+            let mut st = self.state.borrow_mut();
+            if st.is_torn_down {
+                return;
+            }
+            st.fullscreen_exit_layout_timer.take()
+        };
+        if let Some(t) = prev_timer {
+            t.invalidate();
+        }
+
+        let weak = Rc::downgrade(self);
+        let block = RcBlock::new(move |_timer: NonNull<NSTimer>| {
+            let Some(ctrl) = weak.upgrade() else {
+                return;
+            };
+            let is_torn_down = {
+                let mut st = ctrl.state.borrow_mut();
+                st.fullscreen_exit_layout_timer = None;
+                st.is_torn_down
+            };
+            if !is_torn_down {
+                ctrl.layout_views();
+                ctrl.bring_overlays_to_front();
+            }
+        });
+
+        // SAFETY: Main-thread one-shot `NSTimer` holding only a `Weak` controller reference
+        // (zero retain cycles) and invalidated on teardown or re-schedule.
+        let timer = unsafe {
+            NSTimer::scheduledTimerWithTimeInterval_repeats_block(
+                FULLSCREEN_EXIT_LAYOUT_DELAY_SECS,
+                false,
+                &block,
+            )
+        };
+        self.state.borrow_mut().fullscreen_exit_layout_timer = Some(timer);
     }
 
     fn handle_reader_action(self: &Rc<Self>, tab_id: TabId, payload: &str) {
@@ -3314,9 +3392,7 @@ impl BrowserWindowController {
                         let theme = self.services.config.borrow().theme;
                         let html = render_reader_folio(&doc, theme);
                         let reader_host = self.create_reader_webview(tab_id);
-                        reader_host
-                            .borrow()
-                            .load_html_string(&html, READER_BASE_URL);
+                        reader_host.load_html_string(&html, READER_BASE_URL);
 
                         let old_reader = {
                             let mut st = self.state.borrow_mut();
@@ -3327,7 +3403,7 @@ impl BrowserWindowController {
                             }
                         };
                         if let Some(old) = old_reader {
-                            old.borrow_mut().teardown();
+                            old.teardown();
                         }
                         if self.state.borrow().is_torn_down {
                             return;
@@ -3409,7 +3485,7 @@ impl BrowserWindowController {
         let Some(reader_host) = reader_host else {
             return false;
         };
-        reader_host.borrow_mut().teardown();
+        reader_host.teardown();
         self.sync_visible_webviews();
         self.layout_views();
         self.bring_overlays_to_front();
@@ -3437,7 +3513,7 @@ impl BrowserWindowController {
             }
         };
         if let Some(host) = target_host {
-            host.borrow().evaluate_js_in_client_world(
+            host.evaluate_js_in_client_world(
                 "window.__drieiceHints && window.__drieiceHints.dismiss();",
             );
         }
@@ -3456,7 +3532,7 @@ impl BrowserWindowController {
             (new_muted, host)
         };
         if let Some(host) = host {
-            host.borrow().set_muted(muted);
+            host.set_muted(muted);
         }
         self.rebuild_tab_strip();
         self.notify_internal_pages_state_changed();
@@ -4271,7 +4347,7 @@ impl BrowserWindowController {
         if was_visible {
             self.ui.find_bar.setHidden(true);
             if let Some(host) = self.active_visible_host() {
-                host.borrow().clear_find();
+                host.clear_find();
             }
             if refocus_web {
                 self.focus_active_webview();
@@ -4287,9 +4363,9 @@ impl BrowserWindowController {
         let query = self.ui.find_field.stringValue().to_string();
         if let Some(host) = self.active_visible_host() {
             if query.is_empty() {
-                host.borrow().clear_find();
+                host.clear_find();
             } else {
-                host.borrow().find_string(&query, backwards);
+                host.find_string(&query, backwards);
             }
         }
     }
@@ -4815,11 +4891,10 @@ impl BrowserWindowController {
         };
 
         if let Some(host) = host {
-            let h = host.borrow();
-            let can_back = h.can_go_back();
-            let can_fwd = h.can_go_forward();
-            let loading = h.is_loading();
-            let progress = h.estimated_progress();
+            let can_back = host.can_go_back();
+            let can_fwd = host.can_go_forward();
+            let loading = host.is_loading();
+            let progress = host.estimated_progress();
             {
                 let mut st = self.state.borrow_mut();
                 st.current_can_go_back = can_back;
@@ -5485,10 +5560,10 @@ impl BrowserWindowController {
 
         // Web content container
         let web_h = (h - top_h - strip_h).max(0.0);
-        self.ui.web_container.setFrame(NSRect::new(
-            NSPoint::new(0.0, 0.0),
-            NSSize::new(w, web_h),
-        ));
+        set_frame_if_changed(
+            &self.ui.web_container,
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w, web_h)),
+        );
 
         let split_opt = self.state.borrow().tab_manager.split_state();
         if let Some(split) = split_opt {
@@ -5499,43 +5574,50 @@ impl BrowserWindowController {
             let pane_h = (web_h - 2.0).max(0.0);
 
             if let Some(left_host) = self.visible_host_for_tab(split.left_id) {
-                left_host.borrow().web_view().setFrame(NSRect::new(
-                    NSPoint::new(0.0, 0.0),
-                    NSSize::new(left_w, pane_h),
-                ));
+                set_webview_frame_if_attached(
+                    &self.ui.web_container,
+                    &left_host,
+                    NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(left_w, pane_h)),
+                );
             }
             if let Some(right_host) = self.visible_host_for_tab(split.right_id) {
-                right_host.borrow().web_view().setFrame(NSRect::new(
-                    NSPoint::new(left_w + 1.0, 0.0),
-                    NSSize::new(right_w, pane_h),
-                ));
+                set_webview_frame_if_attached(
+                    &self.ui.web_container,
+                    &right_host,
+                    NSRect::new(NSPoint::new(left_w + 1.0, 0.0), NSSize::new(right_w, pane_h)),
+                );
             }
 
+            let was_split_hidden = self.ui.split_divider.isHidden();
             self.ui.split_divider.setHidden(false);
             self.ui.split_divider.set_divider_frame(left_w, web_h);
 
             self.ui.split_focus_left.setHidden(false);
-            self.ui.split_focus_left.setFrame(NSRect::new(
-                NSPoint::new(0.0, pane_h),
-                NSSize::new(left_w, 2.0),
-            ));
+            set_frame_if_changed(
+                &self.ui.split_focus_left,
+                NSRect::new(NSPoint::new(0.0, pane_h), NSSize::new(left_w, 2.0)),
+            );
 
             self.ui.split_focus_right.setHidden(false);
-            self.ui.split_focus_right.setFrame(NSRect::new(
-                NSPoint::new(left_w + 1.0, pane_h),
-                NSSize::new(right_w, 2.0),
-            ));
+            set_frame_if_changed(
+                &self.ui.split_focus_right,
+                NSRect::new(NSPoint::new(left_w + 1.0, pane_h), NSSize::new(right_w, 2.0)),
+            );
             self.update_split_focus_colors();
+            if was_split_hidden {
+                self.bring_overlays_to_front();
+            }
         } else {
             self.ui.split_divider.setHidden(true);
             self.ui.split_focus_left.setHidden(true);
             self.ui.split_focus_right.setHidden(true);
 
             if let Some(host) = self.active_visible_host() {
-                host.borrow().web_view().setFrame(NSRect::new(
-                    NSPoint::new(0.0, 0.0),
-                    NSSize::new(w, web_h),
-                ));
+                set_webview_frame_if_attached(
+                    &self.ui.web_container,
+                    &host,
+                    NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w, web_h)),
+                );
             }
         }
 
@@ -5544,10 +5626,13 @@ impl BrowserWindowController {
         if find_visible {
             let fx = (w - FIND_BAR_WIDTH - 12.0).max(8.0);
             let fy = (web_h - FIND_BAR_HEIGHT - 10.0).max(8.0);
-            self.ui.find_bar.setFrame(NSRect::new(
-                NSPoint::new(fx, fy),
-                NSSize::new(FIND_BAR_WIDTH, FIND_BAR_HEIGHT),
-            ));
+            set_frame_if_changed(
+                &self.ui.find_bar,
+                NSRect::new(
+                    NSPoint::new(fx, fy),
+                    NSSize::new(FIND_BAR_WIDTH, FIND_BAR_HEIGHT),
+                ),
+            );
         }
 
         // Omnibar Autocomplete Dropdown (flush below omnibar_box)
@@ -5820,26 +5905,37 @@ impl BrowserWindowController {
     }
 
     fn bring_overlays_to_front(&self) {
-        self.ui.split_divider.removeFromSuperview();
-        self.ui.web_container.addSubview(&self.ui.split_divider);
+        let split_divider: &NSView = &self.ui.split_divider;
+        let split_focus_left: &NSView = &self.ui.split_focus_left;
+        let split_focus_right: &NSView = &self.ui.split_focus_right;
+        let find_bar: &NSView = &self.ui.find_bar;
 
-        self.ui.split_focus_left.removeFromSuperview();
-        self.ui.web_container.addSubview(&self.ui.split_focus_left);
+        let focus_left_ptr = split_focus_left as *const NSView;
+        let focus_right_ptr = split_focus_right as *const NSView;
+        let find_bar_ptr = find_bar as *const NSView;
 
-        self.ui.split_focus_right.removeFromSuperview();
-        self.ui.web_container.addSubview(&self.ui.split_focus_right);
+        promote_visible_overlay(
+            &self.ui.web_container,
+            split_divider,
+            &[focus_left_ptr, focus_right_ptr, find_bar_ptr],
+        );
+        promote_visible_overlay(
+            &self.ui.web_container,
+            split_focus_left,
+            &[focus_right_ptr, find_bar_ptr],
+        );
+        promote_visible_overlay(&self.ui.web_container, split_focus_right, &[find_bar_ptr]);
+        promote_visible_overlay(&self.ui.web_container, find_bar, &[]);
 
-        self.ui.find_bar.removeFromSuperview();
-        self.ui.web_container.addSubview(&self.ui.find_bar);
+        let autocomplete: &NSView = &self.ui.autocomplete_container;
+        let switcher: &NSView = &self.ui.switcher_container;
+        let switcher_ptr = switcher as *const NSView;
 
-        self.ui.autocomplete_container.removeFromSuperview();
-        self.ui.root_view.addSubview(&self.ui.autocomplete_container);
-
-        self.ui.switcher_container.removeFromSuperview();
-        self.ui.root_view.addSubview(&self.ui.switcher_container);
+        promote_visible_overlay(&self.ui.root_view, autocomplete, &[switcher_ptr]);
+        promote_visible_overlay(&self.ui.root_view, switcher, &[]);
     }
 
-    fn active_live_host(&self) -> Option<Rc<RefCell<WebViewHost>>> {
+    fn active_live_host(&self) -> Option<Rc<WebViewHost>> {
         let st = self.state.borrow();
         let active_id = st.tab_manager.active_id()?;
         match st.tabs.get(&active_id) {
@@ -5848,7 +5944,7 @@ impl BrowserWindowController {
         }
     }
 
-    fn visible_host_for_tab(&self, id: TabId) -> Option<Rc<RefCell<WebViewHost>>> {
+    fn visible_host_for_tab(&self, id: TabId) -> Option<Rc<WebViewHost>> {
         let st = self.state.borrow();
         if let Some(reader) = st.reader_hosts.get(&id) {
             return Some(reader.clone());
@@ -5859,7 +5955,7 @@ impl BrowserWindowController {
         }
     }
 
-    fn active_visible_host(&self) -> Option<Rc<RefCell<WebViewHost>>> {
+    fn active_visible_host(&self) -> Option<Rc<WebViewHost>> {
         let active_id = self.state.borrow().tab_manager.active_id()?;
         self.visible_host_for_tab(active_id)
     }
@@ -5890,25 +5986,24 @@ impl BrowserWindowController {
         };
         if hidden {
             if let Some(h) = underlying {
-                h.borrow().web_view().setHidden(true);
+                h.web_view().setHidden(true);
             }
             if let Some(r) = reader {
-                r.borrow().web_view().setHidden(true);
+                r.web_view().setHidden(true);
             }
         } else if let Some(r) = reader {
             if let Some(h) = underlying {
-                h.borrow().web_view().setHidden(true);
+                h.web_view().setHidden(true);
             }
-            r.borrow().web_view().setHidden(false);
+            r.web_view().setHidden(false);
         } else if let Some(h) = underlying {
-            h.borrow().web_view().setHidden(false);
+            h.web_view().setHidden(false);
         }
     }
 
     fn focus_active_webview(&self) {
         if let Some(host) = self.active_visible_host() {
-            let h = host.borrow();
-            let _ = self.ui.window.makeFirstResponder(Some(h.web_view()));
+            let _ = self.ui.window.makeFirstResponder(Some(host.web_view()));
         }
     }
 }
@@ -5994,6 +6089,7 @@ fn build_ui(
     window.center();
 
     let root_view = NSView::initWithFrame(mtm.alloc(), rect);
+    root_view.setWantsLayer(true);
     root_view.setAutoresizingMask(
         NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
     );
@@ -6144,6 +6240,7 @@ fn build_ui(
             NSSize::new(DEFAULT_WIN_WIDTH, DEFAULT_WIN_HEIGHT - TOP_BAR_HEIGHT),
         ),
     );
+    web_container.setWantsLayer(true);
     root_view.addSubview(&web_container);
 
     // 3b. Dual-Folio Split View divider & 2px top focus bars (hidden when not split)
@@ -6481,4 +6578,89 @@ fn make_attributed_label(
     lbl.setAttributedStringValue(text);
     lbl.setFrame(frame);
     lbl
+}
+
+fn frames_nearly_equal(a: NSRect, b: NSRect) -> bool {
+    (a.origin.x - b.origin.x).abs() < 0.5
+        && (a.origin.y - b.origin.y).abs() < 0.5
+        && (a.size.width - b.size.width).abs() < 0.5
+        && (a.size.height - b.size.height).abs() < 0.5
+}
+
+fn set_frame_if_changed(view: &NSView, target: NSRect) {
+    if !frames_nearly_equal(view.frame(), target) {
+        view.setFrame(target);
+    }
+}
+
+/// Updates a `WKWebView`'s frame only when it is NOT in HTML5 Element Fullscreen, is currently
+/// attached directly to `web_container` (not reparented inside WebKit's `WKFullScreenWindow`),
+/// and its frame actually differs from `target`.
+fn set_webview_frame_if_attached(web_container: &NSView, host: &WebViewHost, target: NSRect) {
+    if host.is_in_fullscreen() {
+        return;
+    }
+    let web_view = host.web_view();
+    // SAFETY: Reading `NSView.superview` on the main thread.
+    let Some(superview) = (unsafe { web_view.superview() }) else {
+        return;
+    };
+    let superview_ptr = (&*superview) as *const NSView;
+    let container_ptr = web_container as *const NSView;
+    if superview_ptr != container_ptr {
+        return;
+    }
+    set_frame_if_changed(web_view, target);
+}
+
+/// Promotes `overlay` to the top of `parent`'s subview list **only** when it is visible
+/// (`!overlay.isHidden()`) and at least one sibling not in `allowed_above` is ordered after it.
+///
+/// Hidden overlays are never removed/re-added, and already-topmost visible overlays incur zero
+/// AppKit/CoreAnimation subview mutations.
+fn promote_visible_overlay(parent: &NSView, overlay: &NSView, allowed_above: &[*const NSView]) {
+    if overlay.isHidden() {
+        return;
+    }
+
+    let overlay_ptr = overlay as *const NSView;
+    let subviews = parent.subviews();
+    let count = subviews.count();
+
+    let mut overlay_idx: Option<usize> = None;
+    let mut needs_promote = false;
+
+    for i in 0..count {
+        let sub = subviews.objectAtIndex(i);
+        let sub_ptr = (&*sub) as *const NSView;
+        if sub_ptr == overlay_ptr {
+            overlay_idx = Some(i);
+        } else if overlay_idx.is_some() && !allowed_above.contains(&sub_ptr) {
+            needs_promote = true;
+            break;
+        }
+    }
+
+    if overlay_idx.is_none() || needs_promote {
+        overlay.removeFromSuperview();
+        parent.addSubview(overlay);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_nearly_equal_handles_subpixel_jitter_and_changes() {
+        let base = NSRect::new(NSPoint::new(10.0, 20.0), NSSize::new(1240.0, 750.0));
+        let jitter = NSRect::new(NSPoint::new(10.2, 19.7), NSSize::new(1240.4, 749.6));
+        let moved = NSRect::new(NSPoint::new(11.0, 20.0), NSSize::new(1240.0, 750.0));
+        let resized = NSRect::new(NSPoint::new(10.0, 20.0), NSSize::new(1240.0, 751.0));
+
+        assert!(frames_nearly_equal(base, base));
+        assert!(frames_nearly_equal(base, jitter));
+        assert!(!frames_nearly_equal(base, moved));
+        assert!(!frames_nearly_equal(base, resized));
+    }
 }
